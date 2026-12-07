@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from assistant_agent.config import EMBEDDING_DEVICE
+
 from .state import Turn
 
 
@@ -15,7 +17,8 @@ logger = logging.getLogger(__name__)
 class ConversationMemory:
     """Store complete turns in Chroma and retrieve them within one conversation."""
 
-    def __init__(self, path: Path, recent_limit: int = 4, recall_limit: int = 2):
+    def __init__(self, path: Path, recent_limit: int = 4, recall_limit: int = 2, *,
+                 embedding_device: str = EMBEDDING_DEVICE):
         """Open the conversation collection without loading the embedding model yet."""
         import chromadb
 
@@ -25,14 +28,32 @@ class ConversationMemory:
         )
         self.recent_limit = recent_limit
         self.recall_limit = recall_limit
+        self._embedding_device = embedding_device
         self._encoder = None
 
     def _embed(self, text: str) -> list[float]:
-        """Generate an embedding on the CPU to leave GPU memory for Qwen."""
+        """Prefer the configured device and fall back to CPU if CUDA cannot run embeddings."""
+        if self._embedding_device == "cuda":
+            from torch.cuda import OutOfMemoryError, is_available
+
+            if self._encoder is None and not is_available():
+                logger.warning("CUDA is unavailable for embeddings; using CPU")
+            else:
+                try:
+                    return self._encode(text)
+                except OutOfMemoryError:
+                    logger.warning("CUDA ran out of memory for embeddings; using CPU")
+            self._encoder = None
+            self._embedding_device = "cpu"
+        return self._encode(text)
+
+    def _encode(self, text: str) -> list[float]:
+        """Load the embedding model on first use and return a normalized vector."""
         if self._encoder is None:
             from sentence_transformers import SentenceTransformer
 
-            self._encoder = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+            self._encoder = SentenceTransformer("all-MiniLM-L6-v2", device=self._embedding_device)
+            logger.info("Embedding model loaded on %s", self._encoder.device)
         return self._encoder.encode(text, normalize_embeddings=True).tolist()
 
     def _recent(self, conversation_id: str) -> tuple[list[Turn], int | None]:

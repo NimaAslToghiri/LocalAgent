@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 from assistant_agent.agent.graph_router import LangGraphAgent
 from assistant_agent.agent.memory import ConversationMemory
 from assistant_agent.llm.qwen import QwenAssistant
-from assistant_agent.tools.internet_search_tool import SearchTool, SearchUnavailable
+from assistant_agent.tools.internet_search_tool import SearchRateLimited, SearchTool, SearchUnavailable
+from assistant_agent.tools.page_reader import Page, PageReader
 
 
 class SourceTests(unittest.TestCase):
@@ -20,7 +21,9 @@ class SourceTests(unittest.TestCase):
         self.search = Mock(spec=SearchTool)
         self.memory = Mock(spec=ConversationMemory)
         self.memory.recent.return_value = []
-        self.agent = LangGraphAgent(self.llm, self.search, self.memory)
+        self.pages = Mock(spec=PageReader)
+        self.pages.read.return_value = []
+        self.agent = LangGraphAgent(self.llm, self.search, self.memory, self.pages)
 
     def test_chat_receives_trusted_runtime_context(self):
         """Give ordinary chat the machine clock alongside the conversation."""
@@ -35,6 +38,7 @@ class SourceTests(unittest.TestCase):
         self.assertIn(f"Local datetime: {now.astimezone().isoformat()}", system)
         self.assertIn(f"UTC datetime: {now.isoformat()}", system)
         self.search.search.assert_not_called()
+        self.pages.read.assert_not_called()
 
     def test_research_keeps_the_resolved_subject_during_retry(self):
         """Resolve a source-only follow-up and judge both lookups against the same question."""
@@ -55,6 +59,10 @@ class SourceTests(unittest.TestCase):
         self.search.search.side_effect = [
             [{"href": "https://example.org/astronomy", "body": "Astronomy studies objects in space."}],
             [{"href": "https://example.org/rosetta", "body": "Rosetta made a controlled descent onto the comet."}],
+        ]
+        self.pages.read.side_effect = [
+            [Page("https://example.org/astronomy", "Astronomy", ["Astronomy studies objects in space."])],
+            [Page("https://example.org/rosetta", "Rosetta", ["Rosetta made a controlled descent onto the comet."])],
         ]
 
         reply = self.agent.ask("Can you verify that online?", "test")
@@ -91,6 +99,20 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.search.search.call_args_list], [question, question])
         self.assertIn("unavailable", reply["content"])
 
+    def test_rate_limit_does_not_retry_search(self):
+        """Surface Tavily's keyless limit without immediately sending another request."""
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"public release date"}',
+            '{"question":"When was the release published?"}',
+        ]
+        self.search.search.side_effect = SearchRateLimited("keyless limit")
+
+        reply = self.agent.ask("Find the public release date online.", "test")
+
+        self.search.search.assert_called_once()
+        self.pages.read.assert_not_called()
+        self.assertIn("keyless search limit", reply["content"])
+
     def test_irrelevant_results_do_not_fall_back_to_the_follow_up_text(self):
         """Stop when evidence is irrelevant and the reviewer has no better query."""
         question = "What is the current local date and time?"
@@ -102,9 +124,84 @@ class SourceTests(unittest.TestCase):
         self.search.search.return_value = [
             {"href": "https://example.org/networks", "body": "The internet connects computers worldwide."},
         ]
+        self.pages.read.return_value = [
+            Page("https://example.org/networks", "Networks", ["The internet connects computers worldwide."]),
+        ]
 
         reply = self.agent.ask("Tell me based on internet information", "test")
 
         self.search.search.assert_called_once()
         self.assertEqual(reply["sources"], [])
         self.assertIn("enough reliable evidence", reply["content"])
+
+    def test_reads_explicit_url_without_discovery(self):
+        """Open the supplied link and ground the answer in the page's actual words."""
+        url = "https://example.org/events"
+        prompt = f"When does registration close? ({url})"
+        text = "Registration closes on March 12 at noon."
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"registration date"}',
+            json.dumps({"claims": [{"claim": text, "source_id": 1, "quote": text}], "retry_query": ""}),
+        ]
+        self.pages.read.return_value = [Page(url, "Events", [text])]
+
+        reply = self.agent.ask(prompt, "test")
+
+        self.search.search.assert_not_called()
+        self.pages.read.assert_called_once_with([url], prompt)
+        self.assertEqual(reply["sources"][0]["excerpts"], [text])
+
+    def test_blocked_explicit_source_does_not_substitute_a_search_result(self):
+        """Report that the named source was unreadable rather than using another site."""
+        self.llm.generate.return_value = '{"deliverable":"public_web_research","query":""}'
+
+        reply = self.agent.ask("Read https://example.org/blocked.", "test")
+
+        self.search.search.assert_not_called()
+        self.assertEqual(reply["sources"], [])
+        self.assertIn("couldn’t read the requested page", reply["content"])
+
+    def test_discovery_snippet_cannot_support_a_claim(self):
+        """Try other ranked pages when the first pages do not support the claim."""
+        first = "https://example.org/first"
+        second = "https://example.org/second"
+        third = "https://example.org/third"
+        snippet = "The winner was announced as Ada Lovelace."
+        text = "The winner was announced as Grace Hopper."
+        self.search.search.return_value = [{"href": url, "body": snippet} for url in (first, second, third)]
+        self.pages.read.side_effect = [[Page(first, "First", ["Awards ceremony on Tuesday."])],
+                                       [Page(third, "Third", [text])]]
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"ceremony winner"}',
+            '{"question":"Who won the award?"}',
+            json.dumps({"claims": [{"claim": snippet, "source_id": 1, "quote": snippet}], "retry_query": ""}),
+            json.dumps({"claims": [{"claim": text, "source_id": 2, "quote": text}], "retry_query": ""}),
+        ]
+
+        reply = self.agent.ask("Search for the winner of the award.", "test")
+
+        self.search.search.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.pages.read.call_args_list], [[first, second], [third]])
+        self.assertEqual([source["url"] for source in reply["sources"]], [third])
+
+    def test_failed_refinement_keeps_unopened_results(self):
+        """Use remaining original links when the refined search times out."""
+        urls = [f"https://example.org/article-{i}" for i in range(3)]
+        self.search.search.side_effect = [[{"href": url} for url in urls], SearchUnavailable("timeout")]
+        quote = "Entries close on Monday, May 4."
+        self.pages.read.side_effect = [
+            [Page(urls[0], "Entries", ["Entries are open."])],
+            [Page(urls[2], "Closing date", [quote])],
+        ]
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"entries closing date"}',
+            '{"question":"When do entries close?"}',
+            '{"claims":[],"retry_query":"entries closing date May"}',
+            json.dumps({"claims": [{"claim": quote, "source_id": 2, "quote": quote}], "retry_query": ""}),
+        ]
+
+        reply = self.agent.ask("Look up when entries close.", "test")
+
+        self.assertEqual(self.search.search.call_count, 2)
+        self.assertEqual(self.pages.read.call_args.args[0], [urls[2]])
+        self.assertEqual(reply["sources"][0]["url"], urls[2])

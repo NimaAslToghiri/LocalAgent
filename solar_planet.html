@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar System – Live Orbit Simulation</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: radial-gradient(ellipse at 50% 40%, #0b1026 0%, #05050e 60%, #000 100%);
+    overflow: hidden;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: #dfe7ff;
+  }
+
+  /* ---------- star field ---------- */
+  .stars { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+  .star  { position: absolute; background: #fff; border-radius: 50%; }
+
+  #sky {
+    position: absolute; inset: 0;
+    display: grid; place-items: center;
+    z-index: 1;
+  }
+
+  /* ---------- scene ---------- */
+  #scene {
+    position: relative;
+    width: 1000px; height: 1000px;
+    transform-origin: 50% 50%;
+  }
+
+  .orbit {
+    position: absolute; left: 50%; top: 50%;
+    border: 1px solid rgba(150,180,255,.16);
+    border-radius: 50%;
+    transform: translate(-50%,-50%);
+    pointer-events: none;
+  }
+  .hide-orbits .orbit { display: none; }
+
+  .arm { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+
+  /* ---------- sun ---------- */
+  .sun {
+    position: absolute; left: 50%; top: 50%;
+    width: 90px; height: 90px;
+    margin: -45px 0 0 -45px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #fffbe8 0%, #ffd257 35%, #ff9b21 70%, #e2600c 100%);
+    box-shadow:
+      0 0 30px 8px rgba(255,170,60,.55),
+      0 0 90px 30px rgba(255,120,30,.25),
+      0 0 180px 60px rgba(255,120,30,.12);
+    animation: sunPulse 6s ease-in-out infinite;
+  }
+  @keyframes sunPulse {
+    0%,100% { box-shadow: 0 0 30px 8px rgba(255,170,60,.55), 0 0 90px 30px rgba(255,120,30,.25), 0 0 180px 60px rgba(255,120,30,.12); }
+    50%     { box-shadow: 0 0 40px 12px rgba(255,190,80,.65), 0 0 110px 40px rgba(255,130,40,.3), 0 0 220px 80px rgba(255,130,40,.16); }
+  }
+
+  /* ---------- planets ---------- */
+  .holder { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+
+  .body {
+    position: absolute; border-radius: 50%;
+    box-shadow: inset -6px -6px 12px rgba(0,0,0,.55);
+    cursor: pointer;
+  }
+  .body:hover { filter: brightness(1.35); }
+
+  .tex { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; }
+
+  /* Earth-like surface + clouds */
+  .earthTex {
+    background:
+      radial-gradient(circle at 30% 25%, rgba(255,255,255,.35), transparent 45%),
+      radial-gradient(circle at 62% 55%, #2f7d32 0 12%, transparent 13%),
+      radial-gradient(circle at 40% 70%, #3f8b3f 0 10%, transparent 11%),
+      radial-gradient(circle at 75% 30%, #2b6b2f 0 9%, transparent 10%),
+      linear-gradient(135deg, #2c7fb8, #1b4f8a 55%, #0c2a52);
+  }
+  .clouds {
+    position: absolute; inset: -6%;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 25% 20%, rgba(255,255,255,.8), transparent 22%),
+      radial-gradient(circle at 70% 45%, rgba(255,255,255,.7), transparent 20%),
+      radial-gradient(circle at 40% 78%, rgba(255,255,255,.6), transparent 18%);
+    animation: spin 18s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Saturn ring */
+  .ringWrap { position: absolute; left: 50%; top: 50%; border-radius: 50%; pointer-events: none; }
+  .ring {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 5px solid rgba(230,215,170,.65);
+    box-shadow: inset 0 0 6px rgba(255,255,255,.25), 0 0 8px rgba(230,215,170,.25);
+  }
+
+  /* Moon */
+  .moonArm { position: absolute; left: 0; top: 0; }
+  .moon {
+    position: absolute; border-radius: 50%;
+    background: radial-gradient(circle at 32% 30%, #fff, #cfcfd4 60%, #8f8f97 100%);
+    box-shadow: inset -3px -3px 6px rgba(0,0,0,.5);
+  }
+
+  /* Asteroid belt */
+  .belt { position: absolute; left: 50%; top: 50%; }
+  .rock { position: absolute; background: #9c8b76; border-radius: 50%; }
+
+  /* Labels */
+  .label {
+    position: absolute;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: rgba(220,230,255,.75);
+    white-space: nowrap;
+    text-shadow: 0 0 6px rgba(0,0,0,.8);
+    transform: translate(-50%, 0);
+  }
+  .hide-labels .label { display: none; }
+
+  /* ---------- UI ---------- */
+  .panel {
+    position: fixed; z-index: 5;
+    background: rgba(10,14,32,.72);
+    border: 1px solid rgba(120,150,255,.22);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+    padding: 14px 16px;
+  }
+  .controls { top: 16px; left: 16px; }
+  .controls h1 { font-size: 15px; font-weight: 600; margin-bottom: 10px; letter-spacing: .04em; }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+  input[type=range] { width: 130px; accent-color: #7aa2ff; }
+  button {
+    background: rgba(122,162,255,.15);
+    border: 1px solid rgba(122,162,255,.4);
+    color: #dbe6ff; border-radius: 8px;
+    padding: 4px 10px; font-size: 12px; cursor: pointer;
+    font-family: inherit;
+  }
+  button:hover { background: rgba(122,162,255,.3); }
+  .legend { bottom: 16px; left: 16px; font-size: 11px; line-height: 1.7; opacity: .85; }
+  .info { top: 16px; right: 16px; width: 230px; font-size: 12px; display: none; }
+  .info h2 { font-size: 16px; margin-bottom: 6px; color: #ffd68a; }
+  .info div { margin: 3px 0; }
+  .info b { color: #a9c2ff; font-weight: 500; }
+</style>
+</head>
+<body>
+
+<div class="stars" id="stars"></div>
+
+<div id="sky">
+  <div id="scene">
+    <div class="sun"></div>
+  </div>
+</div>
+
+<div class="panel controls">
+  <h1>Solar System</h1>
+  <div class="row">
+    <span>Speed</span>
+    <input type="range" id="speed" min="1" max="400" value="30">
+    <span id="speedTxt">30 days/s</span>
+  </div>
+  <div class="row">
+    <button id="pauseBtn">Pause</button>
+    <button id="labelBtn">Labels</button>
+    <button id="orbitBtn">Orbits</button>
+  </div>
+  <div class="row" style="color:#8fa3d0">Click a planet for details</div>
+</div>
+
+<div class="panel legend">
+  Orbital periods &amp; rotation are to <b>real scale</b>.<br>
+  Planet &amp; Sun sizes are compressed so the view stays usable.
+</div>
+
+<div class="panel info" id="info"></div>
+
+<script>
+/* ============ 1. Planet data (real values) ============ */
+const PLANETS = [
+  { name:'Mercury', r:72,  size:9,   period:88,    rot:58.6,  tilt:0.03,
+    tex:'radial-gradient(circle at 32% 28%, #d9d3cc, #9b9187 55%, #5e5852)',
+    day:'58.6 days', moon:0,
+    fact:'Smallest planet; a day lasts longer than its year.' },
+  { name:'Venus', r:104, size:15, period:225,   rot:-243, tilt:177.4,
+    tex:'radial-gradient(circle at 30% 25%, #fff2c4, #e6b955 45%, #b07c22)',
+    day:'243 days (retrograde)', moon:0,
+    fact:'Hottest planet (~465 °C) from a runaway greenhouse effect.' },
+  { name:'Earth', r:140, size:16, period:365,  rot:1,     tilt:23.4,
+    tex:'linear-gradient(135deg,#2c7fb8,#1b4f8a)', clouds:true,
+    day:'24 hours', moon:1,
+    fact:'The only known world with liquid surface water and life.' },
+  { name:'Mars', r:182, size:12, period:687,   rot:1.03,  tilt:25.2,
+    tex:'radial-gradient(circle at 32% 28%, #ff8f5e, #c1440e 55%, #7a2b0b)',
+    day:'24.6 hours', moon:2,
+    fact:'Home to Olympus Mons, the tallest volcano in the solar system.' },
+  { name:'Jupiter', r:252, size:38, period:4333,  rot:0.41, tilt:3.1,
+    tex:'repeating-linear-gradient(180deg,#e8d5b0 0 6%,#c8a878 6% 12%,#a8825c 12% 18%,#d9bf93 18% 24%)',
+    day:'9.9 hours', moon:95,
+    fact:'The Great Red Spot is a storm wider than Earth.' },
+  { name:'Saturn', r:328, size:34, period:10759, rot:0.44, tilt:26.7,
+    tex:'repeating-linear-gradient(180deg,#f0e0b8 0 5%,#d9c48d 5% 11%,#c4ac74 11% 17%)',
+    ring:true, day:'10.7 hours', moon:146,
+    fact:'Its rings are mostly water ice, only ~10 m thick.' },
+  { name:'Uranus', r:396, size:24, period:30687, rot:-0.72, tilt:97.8,
+    tex:'radial-gradient(circle at 30% 28%, #b8f0f5, #7fd3e0 50%, #4a9fb0)',
+    day:'17.2 hours', moon:28,
+    fact:'Rolls on its side — it orbits at a 98° tilt.' },
+  { name:'Neptune', r:456, size:22, period:60190, rot:0.67, tilt:28.3,
+    tex:'radial-gradient(circle at 30% 28%, #7ea8ff, #2f5fd0 55%, #12307d)',
+    day:'16.1 hours', moon:16,
+    fact:'Fastest winds in the solar system: up to 2,100 km/h.' }
+];
+
+/* ============ 2. Build the scene ============ */
+const scene   = document.getElementById('scene');
+const state   = { speed: 30, paused: false };
+let t = 0, last = 0;
+
+PLANETS.forEach(p => {
+  // orbit guide
+  const o = document.createElement('div');
+  o.className = 'orbit';
+  o.style.width = o.style.height = p.r * 2 + 'px';
+  scene.appendChild(o);
+
+  // rotating arm (keeps the planet upright via a counter-rotation)
+  const arm = document.createElement('div');
+  arm.className = 'arm';
+  scene.appendChild(arm);
+  p.arm = arm;
+
+  const holder = document.createElement('div');
+  holder.className = 'holder';
+  arm.appendChild(holder);
+
+  const body = document.createElement('div');
+  body.className = 'body';
+  body.style.width = body.style.height = p.size + 'px';
+  body.style.background = p.tex;
+  holder.appendChild(body);
+  p.body = body;
+
+  if (p.clouds) {
+    const c = document.createElement('div');
+    c.className = 'clouds';
+    body.appendChild(c);
+  }
+
+  if (p.ring) {
+    const w = document.createElement('div');
+    w.className = 'ringWrap';
+    w.style.width = w.style.height = p.size * 2.6 + 'px';
+    w.style.marginLeft = -p.size * 1.3 + 'px';
+    w.style.marginTop  = -p.size * 1.3 + 'px';
+    w.style.transform  = 'rotateX(74deg) rotateZ(26deg)';
+    w.appendChild(Object.assign(document.createElement('div'), { className:'ring' }));
+    holder.appendChild(w);
+  }
+
+  if (p.moon) {
+    const n = Math.min(p.moon, 3);              // draw up to 3 for clarity
+    for (let i = 0; i < n; i++) {
+      const mArm = document.createElement('div');
+      mArm.className = 'moonArm';
+      mArm.style.transform = `rotate(${i * 137}deg)`;
+      const m = document.createElement('div');
+      m.className = 'moon';
+      const ms = Math.max(3, p.size * 0.24);
+      m.style.width = m.style.height = ms + 'px';
+      m.style.left = p.size * 0.85 + i * 4 + 'px';
+      m.style.top  = -ms / 2 + 'px';
+      mArm.appendChild(m);
+      holder.appendChild(mArm);
+      if (!p.moons) p.moons = [];
+      p.moons.push({ arm: mArm, rate: (i + 1) * 90 + 60 });   // degrees per sim-day
+    }
+  }
+
+  const lab = document.createElement('div');
+  lab.className = 'label';
+  lab.textContent = p.name;
+  lab.style.top = p.size / 2 + 4 + 'px';
+  holder.appendChild(lab);
+
+  body.addEventListener('click', () => showInfo(p));
+  p.angle = Math.random() * 360;
+});
+
+/* asteroid belt between Mars and Jupiter */
+const belt = document.createElement('div');
+belt.className = 'belt';
+scene.appendChild(belt);
+const rocks = [];
+for (let i = 0; i < 260; i++) {
+  const rk = document.createElement('div');
+  rk.className = 'rock';
+  const s = 1 + Math.random() * 2;
+  rk.style.width = rk.style.height = s + 'px';
+  belt.appendChild(rk);
+  rocks.push({ el: rk, dist: 205 + Math.random() * 30, ang: Math.random()*360,
+               rate: (360 / (1500 + Math.random()*900)) });
+}
+
+/* star field */
+const starBox = document.getElementById('stars');
+for (let i = 0; i < 260; i++) {
+  const s = document.createElement('div');
+  s.className = 'star';
+  const sz = Math.random() * 2 + .4;
+  s.style.width = s.style.height = sz + 'px';
+  s.style.left = Math.random()*100 + '%';
+  s.style.top  = Math.random()*100 + '%';
+  s.style.opacity = .25 + Math.random()*.75;
+  starBox.appendChild(s);
+}
+
+/* ============ 3. Animation loop ============ */
+function fit() {
+  const scale = Math.min(window.innerWidth / 1000, window.innerHeight / 1000, 1.1);
+  scene.style.transform = `scale(${scale})`;
+}
+window.addEventListener('resize', fit);
+fit();
+
+function frame(now) {
+  if (!last) last = now;
+  const dt = (now - last) / 1000;
+  last = now;
+
+  if (!state.paused) {
+    t += dt * state.speed;                       // t = simulated days
+    PLANETS.forEach(p => {
+      p.angle += (360 / p.period) * state.speed * dt;
+      p.body.style.transform = `rotateX(${p.tilt}deg) rotateY(${(t / p.rot) * 360}deg)`;
+      if (p.moons) p.moons.forEach(m => { m.arm.style.transform = `rotate(${(m.rate * t) % 360}deg)`; });
+      p.arm.style.transform = `rotate(${p.angle}deg) translateX(${p.r}px) rotate(${-p.angle}deg)`;
+    });
+    rocks.forEach(r => {
+      r.ang += r.rate * state.speed * dt;
+      const a = r.ang * Math.PI / 180;
+      r.el.style.transform = `translate(${Math.cos(a)*r.dist}px, ${Math.sin(a)*r.dist}px)`;
+    });
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ============ 4. UI wiring ============ */
+const speedInp = document.getElementById('speed');
+speedInp.addEventListener('input', e => {
+  state.speed = +e.target.value;
+  document.getElementById('speedTxt').textContent = state.speed + ' days/s';
+});
+
+document.getElementById('pauseBtn').addEventListener('click', e => {
+  state.paused = !state.paused;
+  e.target.textContent = state.paused ? 'Play' : 'Pause';
+});
+
+document.getElementById('labelBtn').addEventListener('click', () => {
+  document.getElementById('scene').classList.toggle('hide-labels');
+  document.body.classList.toggle('hide-labels');
+  scene.classList.toggle('hide-labels');
+});
+
+document.getElementById('orbitBtn').addEventListener('click', () => scene.classList.toggle('hide-orbits'));
+
+function showInfo(p) {
+  const box = document.getElementById('info');
+  box.style.display = 'block';
+  box.innerHTML = `<h2>${p.name}</h2>
+    <div><b>Orbital period</b> ${p.period} days</div>
+    <div><b>Day length</b> ${p.day}</div>
+    <div><b>Axial tilt</b> ${p.tilt}°</div>
+    <div><b>Moons</b> ${p.moon}</div>
+    <div style="margin-top:8px;color:#b9c7ea">${p.fact}</div>
+    <div style="margin-top:8px"><button onclick="document.getElementById('info').style.display='none'">Close</button></div>`;
+}
+</script>
+</body>
+</html>

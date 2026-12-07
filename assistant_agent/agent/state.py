@@ -7,7 +7,7 @@ from typing_extensions import NotRequired
 
 
 class Source(TypedDict):
-    """A link supplied by the search provider and cited in a reply."""
+    """A source link that may be cited in a reply."""
 
     id: int
     title: str
@@ -15,13 +15,13 @@ class Source(TypedDict):
 
 
 class Evidence(Source):
-    """A source and the snippet available to the graph."""
+    """A fetched page and the passages available to the graph."""
 
-    snippet: str
+    passages: list[str]
 
 
 class Citation(Source):
-    """A cited source and the exact text matched in its snippet."""
+    """A cited source and the exact text matched in its passages."""
 
     excerpts: list[str]
 
@@ -61,8 +61,11 @@ class AgentState(TypedDict, total=False):
     research_question: str
     query: str
     attempts: int
-    deadline: float
+    requested_urls: list[str]
+    unreadable_requested_pages: bool
+    candidates: list[str]
+    opened_urls: list[str]
     evidence: list[Evidence]
     search_status: str
-    retry: bool
+    next_web_step: Literal["lookup", "read_pages", "finish"]
     reply: Reply

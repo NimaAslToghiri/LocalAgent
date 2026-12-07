@@ -4,10 +4,12 @@ fastapi==0.136.3
 huggingface-hub==1.16.4
 langchain-core==1.4.2
 langgraph==1.2.4
+lxml==6.1.1
 pydantic==2.13.4
 python-dotenv==1.2.2
 sentence-transformers==5.5.1
 transformers==5.9.0
 uvicorn==0.48.0
+urllib3==2.7.0
 vllm==0.21.0
 websockets==15.0.1

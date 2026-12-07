@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         app.state.worker.shutdown(wait=True, cancel_futures=True)
-        app.state.agent.search.close()
+        app.state.agent.close()
 
 
 app = FastAPI(title="Signal Agent", lifespan=lifespan)

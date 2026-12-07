@@ -5,7 +5,8 @@ import logging
 from . import config
 from .agent.graph_router import LangGraphAgent
 from .agent.memory import ConversationMemory
-from .llm.qwen import GenerationError, QwenAssistant
+from .llm.llama_cpp import LlamaCppEngine
+from .llm.qwen import GenerationError, InferenceEngine, QwenAssistant, VllmEngine
 from .tools.internet_search_tool import SearchTool
 
 
@@ -14,14 +15,22 @@ CLI_CONVERSATION = "local-terminal"
 
 
 def build_agent() -> LangGraphAgent:
-    """Load the configured 4B engine and connect it to search and local memory."""
+    """Connect the configured inference engine to search and local memory."""
     config.configure_logging()
-    if not (config.MODEL_PATH / "config.json").is_file():
-        raise FileNotFoundError(f"Model not found at {config.MODEL_PATH}. Run python download_model.py first.")
-    logger.info("Loading model from %s (context: %d tokens)", config.MODEL_PATH, config.MAX_MODEL_LEN)
-    llm = QwenAssistant(config.MODEL_PATH, config.MAX_MODEL_LEN, config.GPU_MEMORY_UTILIZATION)
+    engine: InferenceEngine
+    if config.LLAMA_SERVER_URL:
+        local = LlamaCppEngine(config.LLAMA_SERVER_URL, config.MAX_MODEL_LEN)
+        logger.info("Using llama-server model %s (context: %d tokens)", local.model_path, local.model_limit)
+        engine = local
+    else:
+        if not (config.MODEL_PATH / "config.json").is_file():
+            raise FileNotFoundError(f"Model not found at {config.MODEL_PATH}. Run python download_model.py first.")
+        logger.info("Loading model from %s (context: %d tokens)", config.MODEL_PATH, config.MAX_MODEL_LEN)
+        engine = VllmEngine(config.MODEL_PATH, config.MAX_MODEL_LEN, config.GPU_MEMORY_UTILIZATION)
     memory = ConversationMemory(config.DATA_DIR / "memory")
-    return LangGraphAgent(llm, SearchTool(), memory)
+    search = SearchTool(config.SEARCH_PROVIDER)
+    logger.info("Web discovery provider: %s", search.provider)
+    return LangGraphAgent(QwenAssistant(engine), search, memory)
 
 
 def main() -> None:
@@ -51,7 +60,7 @@ def main() -> None:
     except (EOFError, KeyboardInterrupt):
         print()
     finally:
-        agent.search.close()
+        agent.close()
 
 
 if __name__ == "__main__":
