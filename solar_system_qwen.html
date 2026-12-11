@@ -37,17 +37,18 @@
   .clock b{font-size:14px;font-weight:600}
   .note{bottom:10px;left:10px;right:10px;font-size:11.5px;line-height:1.45;color:var(--dim)}
   .note b{color:var(--fg);font-weight:600}
-  .info{top:auto;bottom:10px;left:10px;display:none;max-width:min(320px,90vw)}
-  .info.show{display:block}
-  .info h3{margin:0 0 2px;font-size:16px}
-  .info .close{float:right;border:none;background:none;padding:0 2px;font-size:16px;color:var(--dim)}
-  .info .row{font-size:12.5px;color:var(--dim)}
-  .info .row b{color:var(--fg);font-weight:600}
+  .detail{top:10px;right:10px;bottom:auto;display:none;max-width:min(280px,86vw)}
+  .detail.show{display:block}
+  .detail h3{margin:0 0 4px;font-size:17px}
+  .detail .close{float:right;border:none;background:none;padding:0 2px;font-size:16px;color:var(--dim);cursor:pointer}
+  .detail .row{font-size:12.5px;color:var(--dim);margin:2px 0}
+  .detail .row b{color:var(--fg);font-weight:600}
+  .detail p{margin:8px 0 0;padding-top:7px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.45;color:var(--dim)}
   @media (max-width:620px){
     .bar{gap:6px}
     .clock{margin-left:0;width:100%;order:3}
     #speedVal{min-width:56px}
-    .info{bottom:52px}
+    .detail{top:auto;bottom:64px;right:10px;left:10px;max-width:none}
   }
 </style>
 </head>
@@ -70,12 +71,11 @@
   </div>
 </header>
 
-<aside class="hud info" id="info">
-  <button class="close" id="infoClose" aria-label="close">×</button>
-  <h3 id="infoName">Planet</h3>
-  <div class="row">Orbital period: <b id="infoPeriod">—</b></div>
-  <div class="row">Mean distance: <b id="infoDist">—</b></div>
-  <div class="row" id="infoExtra"></div>
+<aside class="hud detail" id="detail">
+  <button class="close" id="detailClose" aria-label="close">×</button>
+  <h3 id="detailName">Planet</h3>
+  <div id="detailRows"></div>
+  <p id="detailBlurb"></p>
 </aside>
 
 <footer class="hud note">
@@ -84,7 +84,7 @@
   inclinations and nodes — solved with Kepler’s equation, so Mercury races round while Neptune
   crawls and every position is checkable against an ephemeris (elapsed days = days since J2000).
   The Scale button switches to true-scale distances (real AU) with real size ratios, floored to a
-  minimum visible size. Tap a planet for details.
+  minimum visible size. Tap a planet to zoom in — its surface features get labelled.
 </footer>
 
 <script>
@@ -110,37 +110,163 @@ const TRUE_MIN_R = 1.7;      // minimum visible planet radius (px)
 const PLANETS = [
   { name:"Mercury", a:26,  e:0.20563593, period:0.2408,  mr:2.0,
     aAU:0.38709927, I:7.00497902, Om:48.33076593, w:29.12703035, M0:174.79252722, rRatio:0.383,
-    color:"#b8ae9f", hi:"#e9e2d6", lo:"#6b6458", label:"#cbc2b4" },
+    rot:58.646, tilt:0.03, rot0:31,
+    color:"#b8ae9f", hi:"#e9e2d6", lo:"#6b6458", label:"#cbc2b4",
+    blurb:"Cratered grey highlands and dark smooth plains. No atmosphere, so the surface keeps its crater record.",
+    callouts:[{label:"Cratered highlands", lon:30, lat:20},{label:"Dark smooth plains", lon:210, lat:-20},{label:"No atmosphere", lon:120, lat:55}] },
   { name:"Venus",   a:35,  e:0.00677672, period:0.6152,  mr:3.4,
     aAU:0.72333566, I:3.39467605, Om:76.67984255, w:54.92262463, M0:50.37663232, rRatio:0.949,
-    color:"#d9b478", hi:"#f7e6bd", lo:"#8a6c3c", label:"#e6cd9e" },
+    rot:-243.025, tilt:177.4, rot0:122,
+    color:"#d9b478", hi:"#f7e6bd", lo:"#8a6c3c", label:"#e6cd9e",
+    blurb:"A thick cream cloud deck hides the surface. Clouds super-rotate in ~4 days while the planet itself spins retrograde.",
+    callouts:[{label:"Cream cloud deck", lon:10, lat:8},{label:"Spiral banding", lon:150, lat:42},{label:"Retrograde spin", lon:-90, lat:-28}] },
   { name:"Earth",   a:44,  e:0.01671123, period:1.0000,  mr:3.6,
     aAU:1.00000261, I:-0.00001531, Om:0.0, w:102.93768193, M0:-2.47311027, rRatio:1.000,
+    rot:0.99727, tilt:23.44, rot0:0,
     color:"#3f77c4", hi:"#9fc8f5", lo:"#1b3a6b", label:"#8fb9ef",
-    atmosphere:"rgba(120,180,255,.30)" },
+    atmosphere:"rgba(120,180,255,.30)",
+    blurb:"Oceans, continent blobs, drifting cloud swirls and polar ice — the only known world with forests.",
+    callouts:[{label:"Continents & forests", lon:85, lat:30},{label:"Oceans", lon:-140, lat:-8},{label:"Drifting clouds", lon:-35, lat:-24},{label:"Polar ice", lon:10, lat:72}] },
   { name:"Mars",    a:54,  e:0.09339410, period:1.8808,  mr:2.7,
     aAU:1.52371034, I:1.84969142, Om:49.55953891, w:-73.50316850, M0:19.39019754, rRatio:0.532,
-    color:"#b8563a", hi:"#e8956f", lo:"#6a2f22", label:"#e08a68" },
+    rot:1.02595, tilt:25.19, rot0:77,
+    color:"#b8563a", hi:"#e8956f", lo:"#6a2f22", label:"#e08a68",
+    blurb:"Rusty highlands with dark albedo markings and bright water-ice polar caps.",
+    callouts:[{label:"North polar cap", lon:0, lat:66},{label:"Dark albedo markings", lon:70, lat:8},{label:"Rusty highlands", lon:-150, lat:-22}] },
   { name:"Jupiter", a:88,  e:0.04838624, period:11.862,  mr:11.0,
     aAU:5.20288700, I:1.30439695, Om:100.47390909, w:-85.74542926, M0:19.66796068, rRatio:11.21,
+    rot:0.41354, tilt:3.13, rot0:205,
     color:"#c9a279", hi:"#f0d9b6", lo:"#7a6144", label:"#e0c09a",
-    bands:[[-0.72,0.16,"#c1936a"],[-0.34,0.10,"#a87f5b"],[0.02,0.16,"#b58c66"],
-           [0.36,0.12,"#a67c58"],[0.66,0.14,"#c69a6f"],[-0.05,0.18,"#b0795a"],
-           [0.30,0.10,"rgba(200,120,90,.55)"]] },
+    blurb:"Alternating zones and belts shearing into turbulence; the Great Red Spot rides the South Equatorial Belt.",
+    bands:[ // north → south: alternating light zones and dark belts
+      { lat: 0.86, half: 0.20, col: "#9a8f84" },  // north polar region
+      { lat: 0.62, half: 0.10, col: "#8a684c" },  // north temperate belt
+      { lat: 0.42, half: 0.12, col: "#d8c3a0" },  // north temperate zone
+      { lat: 0.21, half: 0.11, col: "#a06646" },  // north equatorial belt
+      { lat: 0.01, half: 0.13, col: "#e8dcc0" },  // equatorial zone
+      { lat:-0.23, half: 0.12, col: "#9c6040" },  // south equatorial belt
+      { lat:-0.44, half: 0.11, col: "#cdb994" },  // south temperate zone
+      { lat:-0.64, half: 0.09, col: "#86664a" },  // south temperate belt
+      { lat:-0.86, half: 0.18, col: "#7c7166" }   // south polar region
+    ],
+    callouts:[{label:"Great Red Spot", lon:214, lat:-22},{label:"Zones & belts", lon:-40, lat:12},{label:"Shear turbulence", lon:130, lat:34}] },
   { name:"Saturn",  a:126, e:0.05386179, period:29.457,  mr:9.4,
     aAU:9.53667594, I:2.48599187, Om:113.66242448, w:-21.06354617, M0:-42.64463408, rRatio:9.45,
+    rot:0.44401, tilt:26.73, rot0:288,
     color:"#d9c28d", hi:"#f5e7bd", lo:"#8a7648", label:"#e8d7a6",
-    ring:{ inner:1.5, outer:2.5, color:"rgba(226,209,166,.75)" } },
+    blurb:"Faint bands, a 26.7° obliquity, and the bright A/B rings with the dark Cassini division.",
+    ring:{ inner:1.5, outer:2.5 },
+    callouts:[{label:"Banded disc", lon:-20, lat:12},{label:"Rings: A, B + Cassini gap", lon:180, lat:-42}] },
   { name:"Uranus",  a:172, e:0.04725744, period:84.017,  mr:6.4,
     aAU:19.18916464, I:0.77263783, Om:74.01692503, w:96.93735127, M0:142.28382821, rRatio:4.01,
-    color:"#8fd3dd", hi:"#c8f0f6", lo:"#3d7b8c", label:"#a7e4ee" },
+    rot:-0.71833, tilt:97.77, rot0:44,
+    color:"#8fd3dd", hi:"#c8f0f6", lo:"#3d7b8c", label:"#a7e4ee",
+    blurb:"Featureless cyan haze of methane. Tilted 98°, it rolls around the Sun on its side.",
+    callouts:[{label:"Tilted 98° — on its side", lon:45, lat:30},{label:"Methane haze", lon:-120, lat:-18}] },
   { name:"Neptune", a:212, e:0.00859048, period:164.79,  mr:6.1,
     aAU:30.06992276, I:1.77004347, Om:131.78422574, w:-86.81946347, M0:-100.08479196, rRatio:3.88,
+    rot:0.67125, tilt:28.32, rot0:160,
     color:"#3b5fa8", hi:"#8aa6e8", lo:"#1c2c5c", label:"#7f9de0",
-    atmosphere:"rgba(90,130,220,.28)" }
+    atmosphere:"rgba(90,130,220,.28)",
+    blurb:"Deep blue with supersonic wind streaks and a transient Great Dark Spot.",
+    callouts:[{label:"Great Dark Spot", lon:66, lat:-25},{label:"Wind streaks", lon:-80, lat:18},{label:"Supersonic winds", lon:165, lat:-12}] }
 ];
 
 const EARTH = PLANETS[2];   // reference for Earth-relative readouts
+
+/* ============ 1b. PROCEDURAL SURFACES ============ */
+// Deterministic PRNG: every planet's surface is identical on every load.
+function mulberry32(seed){
+  return function(){
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Spin phase (degrees) at a given day: features scroll across the disc and
+// disappear past the limb as this advances. Negative rot = retrograde.
+function spinPhase(p, days){
+  return ((p.rot0 + 360 * days / p.rot) % 360 + 360) % 360;
+}
+
+const SURFACES = {};
+(function buildSurfaces(){
+  // Mercury — cratered grey, no atmosphere
+  const r1 = mulberry32(11);
+  SURFACES.Mercury = { craters: [] };
+  for (let i = 0; i < 70; i++){
+    SURFACES.Mercury.craters.push({ lon: r1() * 360, lat: (r1() * 2 - 1) * 80,
+      s: 0.035 + r1() * 0.075, a: 0.35 + r1() * 0.30 });
+  }
+  // Venus — thick cream cloud deck with faint spiral banding
+  const r2 = mulberry32(22);
+  SURFACES.Venus = { bands: [], swirls: [] };
+  for (let i = 0; i < 5; i++){
+    SURFACES.Venus.bands.push({ lat: (i - 2) * 0.34, half: 0.13 + r2() * 0.05,
+      col: i % 2 ? "rgba(196,164,110,.20)" : "rgba(244,230,196,.22)" });
+  }
+  for (let i = 0; i < 7; i++){
+    SURFACES.Venus.swirls.push({ lon: r2() * 360,
+      lat: (i < 4 ? 1 : -1) * (28 + r2() * 30), len: 0.5 + r2() * 0.5, a: 0.14 + r2() * 0.14 });
+  }
+  // Earth — oceans, continent blobs, drifting cloud swirls
+  const r3 = mulberry32(33);
+  SURFACES.Earth = { continents: [], clouds: [], caps: true };
+  const landCol = ["#4e7d3a", "#5d8a42", "#6f9a4e", "#8aa353", "#a09a5e", "#7d8f45"];
+  const conts = [ // {lon, lat, spread, n}: Africa+Arabia, Europe, Asia, N.America, S.America, Australia, islands
+    { lon: 20, lat: 22, spread: 34, n: 16 }, { lon: 10, lat: 52, spread: 26, n: 10 },
+    { lon: 85, lat: 35, spread: 45, n: 22 }, { lon: -100, lat: 40, spread: 30, n: 14 },
+    { lon: -63, lat: -12, spread: 22, n: 14 }, { lon: 135, lat: -25, spread: 16, n: 8 },
+    { lon: -160, lat: 62, spread: 18, n: 5 }
+  ];
+  for (const c of conts){
+    for (let i = 0; i < c.n; i++){
+      const ang = r3() * TAU, rad = Math.sqrt(r3()) * c.spread;
+      SURFACES.Earth.continents.push({
+        lon: c.lon + Math.cos(ang) * rad * 0.9,
+        lat: c.lat + Math.sin(ang) * rad * 0.6,
+        s: 0.05 + r3() * 0.09, col: landCol[(r3() * landCol.length) | 0]
+      });
+    }
+  }
+  for (let i = 0; i < 26; i++){
+    SURFACES.Earth.clouds.push({ lon: r3() * 360, lat: (r3() * 2 - 1) * 70,
+      s: 0.06 + r3() * 0.12, len: 2.2 + r3() * 1.6, a: 0.35 + r3() * 0.35 });
+  }
+  // Mars — polar caps + dark albedo markings
+  const r4 = mulberry32(44);
+  SURFACES.Mars = { albedo: [], caps: true };
+  for (let i = 0; i < 9; i++){
+    SURFACES.Mars.albedo.push({ lon: r4() * 360, lat: (r4() * 2 - 1) * 45,
+      s: 0.07 + r4() * 0.13, a: 0.30 + r4() * 0.25 });
+  }
+  // Jupiter — turbulent shear seeds + flecks + the Great Red Spot
+  const r5 = mulberry32(55);
+  SURFACES.Jupiter = { gRS: { lon: 214, lat: -22 }, shear: [], flecks: [] };
+  for (let i = 0; i < 8; i++) SURFACES.Jupiter.shear.push({ ph: r5() * TAU });
+  for (let i = 0; i < 14; i++){
+    SURFACES.Jupiter.flecks.push({ lon: r5() * 360, lat: (r5() * 2 - 1) * 55,
+      s: 0.02 + r5() * 0.04, a: 0.25 + r5() * 0.30 });
+  }
+  // Saturn — faint bands (the rings are drawn separately)
+  const r6 = mulberry32(66);
+  SURFACES.Saturn = { bands: [] };
+  for (let i = 0; i < 6; i++){
+    SURFACES.Saturn.bands.push({ lat: (i - 2.5) * 0.30, half: 0.11 + r6() * 0.05,
+      col: i % 2 ? "rgba(176,152,104,.16)" : "rgba(236,220,176,.18)" });
+  }
+  // Uranus — featureless cyan (a whisper of banding)
+  SURFACES.Uranus = { bands: [{ lat: 0, half: 0.9, col: "rgba(255,255,255,.05)" }] };
+  // Neptune — Great Dark Spot + wind streaks
+  const r7 = mulberry32(77);
+  SURFACES.Neptune = { gDS: { lon: 66, lat: -25 }, streaks: [] };
+  for (let i = 0; i < 6; i++){
+    SURFACES.Neptune.streaks.push({ lon: r7() * 360, lat: (r7() * 2 - 1) * 50,
+      s: 0.05 + r7() * 0.07, len: 3 + r7() * 3, a: 0.35 + r7() * 0.30 });
+  }
+})();
 
 /* ============ 2. SIMULATION STATE ============ */
 const sim = {
@@ -150,6 +276,7 @@ const sim = {
   labels: true,
   trueScale: false, // true-scale mode: real AU distances + real size ratios
   viewScale: 1,     // fitted world→pixel scale
+  zoom: null,       // click-to-zoom detail view { p, t, open }
   planets: []       // per-planet computed positions
 };
 
@@ -319,15 +446,20 @@ function planetRadiusPx(p){
 function drawPlanet(p){
   const sx = p._sx, sy = p._sy, r = planetRadiusPx(p);
   if (r < 0.6) return;
+  if (p.ring) drawRing(p, sx, sy, r, "back");
+  drawBody(p, sx, sy, r, sim.days);
+  if (p.ring) drawRing(p, sx, sy, r, "front");
+  if (sim.labels) drawLabel(p, sx, sy, r);
+}
 
+// One planet disc: lit hemisphere, procedural surface, night-side shading.
+// sun: optional fixed light direction [x, y] (the detail view uses one).
+function drawBody(p, sx, sy, r, days, sun){
   // direction to the Sun on screen (the lit side)
-  let dx = W / 2 - sx, dy = (H / 2 - sy) / VIEW_TILT;
+  let dx = sun ? sun[0] : W / 2 - sx, dy = sun ? sun[1] : (H / 2 - sy) / VIEW_TILT;
   const d = Math.hypot(dx, dy) || 1;
   dx /= d; dy /= d;
   const litX = sx + dx * r * 0.45, litY = sy + dy * r * 0.45;
-
-  // Saturn: back half of the rings first
-  if (p.ring) drawRing(p, sx, sy, r, Math.PI, TAU);
 
   // lit hemisphere
   const g = ctx.createRadialGradient(litX, litY, r * 0.05, sx, sy, r * 1.15);
@@ -338,37 +470,7 @@ function drawPlanet(p){
   ctx.fillStyle = g;
   ctx.beginPath(); ctx.arc(sx, sy, r, 0, TAU); ctx.fill();
 
-  // Jupiter's bands: curved strips clipped to the disc, plus the Great Red Spot
-  if (p.bands){
-    ctx.save();
-    ctx.beginPath(); ctx.arc(sx, sy, r * 0.995, 0, TAU); ctx.clip();
-    const bow = r * 0.06;
-    for (const [off, half, col] of p.bands){
-      const cy = sy + off * r, ht = half * r * VIEW_TILT;
-      ctx.fillStyle = col;
-      ctx.globalAlpha = 0.6;
-      ctx.beginPath();
-      ctx.moveTo(sx - r, cy - ht);
-      ctx.quadraticCurveTo(sx, cy - ht + bow, sx + r, cy - ht);
-      ctx.lineTo(sx + r, cy + ht);
-      ctx.quadraticCurveTo(sx, cy + ht + bow, sx - r, cy + ht);
-      ctx.closePath();
-      ctx.fill();
-    }
-    // Great Red Spot: faint halo, dark core, lighter center
-    const gx = sx + r * 0.42, gy = sy + r * 0.30;
-    ctx.globalAlpha = 0.4;
-    ctx.fillStyle = "rgba(210,130,90,.8)";
-    ctx.beginPath(); ctx.ellipse(gx, gy, r * 0.30, r * 0.18, -0.15, 0, TAU); ctx.fill();
-    ctx.globalAlpha = 0.95;
-    ctx.fillStyle = "rgba(155,70,48,.95)";
-    ctx.beginPath(); ctx.ellipse(gx, gy, r * 0.22, r * 0.125, -0.15, 0, TAU); ctx.fill();
-    ctx.globalAlpha = 0.5;
-    ctx.fillStyle = "rgba(235,170,130,.8)";
-    ctx.beginPath(); ctx.ellipse(gx - r * 0.015, gy, r * 0.10, r * 0.055, -0.15, 0, TAU); ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.restore();
-  }
+  drawFeatures(p, sx, sy, r, days);
 
   // night-side limb shading: soft multi-stop falloff from lit side into shadow
   ctx.save();
@@ -387,16 +489,182 @@ function drawPlanet(p){
     ctx.lineWidth = Math.max(1, r * 0.14);
     ctx.beginPath(); ctx.arc(sx, sy, r * 1.06, 0, TAU); ctx.stroke();
   }
-
-  // Saturn: front half of the rings last
-  if (p.ring) drawRing(p, sx, sy, r, 0, Math.PI);
-
-  if (sim.labels) drawLabel(p, sx, sy, r);
 }
 
-function drawRing(p, sx, sy, r, a0, a1){
+// Procedural surface: features are placed in planetographic coordinates and
+// orthographically projected onto the tilted, spinning disc. Anything that
+// rotates past the limb (cos <= 0) is culled, so features scroll across and
+// disappear at the edge as the planet turns.
+function drawFeatures(p, sx, sy, r, days){
+  const fine = r > 26;   // below this the disc stays a smooth sphere
+  if (!fine) return;
+  const spin = spinPhase(p, days);
+  const s = SURFACES[p.name];
+  ctx.save();
+  ctx.beginPath(); ctx.arc(sx, sy, r * 0.995, 0, TAU); ctx.clip();
+  ctx.translate(sx, sy);
+  ctx.rotate((p.tilt || 0) * DEG);   // axial tilt: features ride the tilted frame
+
+  // orthographic projection; phase overrides spin (cloud drift, etc.)
+  const proj = (lon, lat, phase) => {
+    const d = ((lon - (phase != null ? phase : spin) + 180) % 360 + 360) % 360 - 180;
+    const f = Math.cos(d * DEG);
+    if (f <= 0.03) return null;      // past the limb
+    const la = lat * DEG;
+    return { x: r * Math.cos(la) * Math.sin(d * DEG), y: -r * Math.sin(la), f };
+  };
+  const blob = (pt, rx, ry, col, alpha) => {
+    ctx.globalAlpha = alpha; ctx.fillStyle = col;
+    ctx.beginPath(); ctx.ellipse(pt.x, pt.y, rx, ry, 0, 0, TAU); ctx.fill();
+  };
+  const polarCaps = (alpha) => {
+    ctx.globalAlpha = alpha; ctx.fillStyle = "rgba(238,246,255,.95)";
+    ctx.beginPath(); ctx.ellipse(0, -r * 0.93, r * 0.30, r * 0.12, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, r * 0.95, r * 0.20, r * 0.09, 0, 0, TAU); ctx.fill();
+  };
+  const stripes = (bands, alpha) => {
+    for (const b of bands){
+      ctx.globalAlpha = alpha; ctx.fillStyle = b.col;
+      const cy = -b.lat * r * 0.98, ht = b.half * r;
+      ctx.fillRect(-r, cy - ht, 2 * r, 2 * ht);
+    }
+  };
+
+  const bands = p.bands || (s && s.bands);
+  if (bands) stripes(bands, 0.85);
+
+  switch (p.name){
+    case "Mercury": {
+      for (const c of s.craters){
+        const pt = proj(c.lon, c.lat); if (!pt) continue;
+        blob(pt, c.s * r * pt.f, c.s * r * 0.92, "rgba(46,40,33,1)", c.a);
+        ctx.globalAlpha = c.a * 0.55;
+        ctx.strokeStyle = "rgba(224,218,204,.55)";
+        ctx.lineWidth = Math.max(0.5, c.s * r * 0.22);
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, c.s * r * 0.8 * pt.f, Math.PI * 0.85, Math.PI * 2.05); ctx.stroke();
+      }
+      break;
+    }
+    case "Venus": {
+      for (const sw of s.swirls){
+        const pt = proj(sw.lon, sw.lat); if (!pt) continue;
+        ctx.globalAlpha = sw.a; ctx.strokeStyle = "rgba(250,240,214,.75)";
+        ctx.lineWidth = Math.max(1, r * 0.05);
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, sw.len * r * 0.35, Math.PI * 0.2, Math.PI * 1.4); ctx.stroke();
+      }
+      break;
+    }
+    case "Earth": {
+      for (const c of s.continents){
+        const pt = proj(c.lon, c.lat); if (!pt) continue;
+        blob(pt, c.s * r * 1.3 * pt.f, c.s * r * 0.85, c.col, 0.92);
+      }
+      const drift = spin * 1.06;   // clouds drift slightly faster than the surface
+      for (const c of s.clouds){
+        const pt = proj(c.lon, c.lat, drift); if (!pt) continue;
+        blob(pt, c.s * r * 1.5 * pt.f, c.s * r * 0.55, "rgba(255,255,255,1)", c.a * pt.f);
+      }
+      polarCaps(0.85);
+      break;
+    }
+    case "Mars": {
+      for (const m of s.albedo){
+        const pt = proj(m.lon, m.lat); if (!pt) continue;
+        blob(pt, m.s * r * 1.2 * pt.f, m.s * r * 0.8, "rgba(70,34,24,1)", m.a * 0.8);
+      }
+      polarCaps(0.9);
+      break;
+    }
+    case "Jupiter": {
+      // turbulent shear: wispy arcs along the band boundaries, sheared at
+      // different rates (differential rotation) with a secondary wobble
+      const bounds = [0.74, 0.52, 0.315, 0.11, -0.11, -0.335, -0.54, -0.75];
+      ctx.lineWidth = Math.max(1, r * 0.02);
+      for (let i = 0; i < bounds.length; i++){
+        const sh = s.shear[i];
+        const rate = 1.7 - Math.abs(bounds[i]) * 1.2;
+        ctx.globalAlpha = 0.3;
+        ctx.strokeStyle = i % 2 ? "rgba(214,190,150,.6)" : "rgba(120,86,56,.6)";
+        ctx.beginPath();
+        for (let x = -r; x <= r; x += r / 10){
+          const y = -bounds[i] * r * 0.98
+            + Math.sin(x / r * 4.2 + sh.ph + spin * rate * 0.03) * r * 0.02
+            + Math.sin(x / r * 9.7 - spin * rate * 0.021) * r * 0.008;
+          x === -r ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      for (const f of s.flecks){
+        const pt = proj(f.lon, f.lat); if (!pt) continue;
+        blob(pt, f.s * r * pt.f, f.s * r * 0.6, "rgba(90,66,44,1)", f.a * pt.f);
+      }
+      // Great Red Spot — rides the South Equatorial Belt and rotates with the planet
+      const g = proj(s.gRS.lon, s.gRS.lat);
+      if (g){
+        blob(g, r * 0.26 * g.f, r * 0.15, "rgba(214,132,92,1)", 0.45 * g.f);
+        blob(g, r * 0.20 * g.f, r * 0.115, "rgba(158,72,48,1)", 0.9 * g.f);
+        blob({ x: g.x - r * 0.015, y: g.y }, r * 0.09 * g.f, r * 0.05, "rgba(236,172,130,1)", 0.5 * g.f);
+      }
+      break;
+    }
+    case "Saturn":
+      break;   // bands already drawn; rings handle the rest
+    case "Uranus": {
+      ctx.globalAlpha = 0.5; ctx.fillStyle = "rgba(255,255,255,.06)";
+      ctx.beginPath(); ctx.ellipse(0, -r * 0.82, r * 0.75, r * 0.16, 0, 0, TAU); ctx.fill();
+      break;
+    }
+    case "Neptune": {
+      for (const st of s.streaks){
+        const pt = proj(st.lon, st.lat); if (!pt) continue;
+        ctx.globalAlpha = st.a * pt.f; ctx.strokeStyle = "rgba(235,244,255,.8)";
+        ctx.lineWidth = Math.max(1, r * 0.035);
+        ctx.beginPath();
+        ctx.moveTo(pt.x - st.len * r * 0.5 * pt.f, pt.y);
+        ctx.quadraticCurveTo(pt.x, pt.y - r * 0.02, pt.x + st.len * r * 0.5 * pt.f, pt.y);
+        ctx.stroke();
+      }
+      const g = proj(s.gDS.lon, s.gDS.lat);
+      if (g){
+        blob(g, r * 0.24 * g.f, r * 0.13, "rgba(16,30,66,1)", 0.75 * g.f);
+        blob(g, r * 0.16 * g.f, r * 0.08, "rgba(22,40,84,1)", 0.5 * g.f);
+      }
+      break;
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+// Saturn's rings at their real obliquity: the ring plane is tilted RING_I
+// degrees from the ecliptic (its normal fixed in space at RING_NODE), so the
+// disc is NOT squashed by the global VIEW_TILT. The near/far split follows
+// the projected major axis, so the planet correctly occludes the far half.
+const RING_I = 26.73;     // ring-plane obliquity [deg]
+const RING_NODE = 45;     // fixed in-space orientation of the ring normal [deg]
+function drawRing(p, sx, sy, r, half){
   const R = p.ring;
   const span = R.outer - R.inner;
+  const eps = RING_I * DEG, ln = RING_NODE * DEG;
+  // ring-plane normal and an in-plane orthonormal basis
+  const n = { x: Math.sin(eps) * Math.cos(ln), y: Math.sin(eps) * Math.sin(ln), z: Math.cos(eps) };
+  const ul = Math.hypot(n.x, n.y);
+  const u = { x: n.y / ul, y: -n.x / ul, z: 0 };
+  const w = { x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x };
+  // view direction (toward the camera) and the major-axis direction m = n × v
+  const v = { x: 0, y: VIEW_SIN, z: VIEW_TILT };
+  const m = { x: n.y * v.z - n.z * v.y, y: n.z * v.x - n.x * v.z, z: n.x * v.y - n.y * v.x };
+  const squash = Math.abs(n.x * v.x + n.y * v.y + n.z * v.z);
+  // screen angle of the major axis (the near/far split diameter)
+  const rho = Math.atan2(m.y * VIEW_TILT - m.z * VIEW_SIN, m.x);
+  // which local half faces the camera: depth at the ellipse's local "top"
+  const cw = Math.atan2(m.x * w.x + m.y * w.y + m.z * w.z, m.x * u.x + m.y * u.y + m.z * u.z);
+  const t90 = cw + Math.PI / 2;
+  const q90 = { x: Math.cos(t90) * u.x + Math.sin(t90) * w.x,
+                y: Math.cos(t90) * u.y + Math.sin(t90) * w.y,
+                z: Math.cos(t90) * u.z + Math.sin(t90) * w.z };
+  const nearStart = (q90.y * VIEW_SIN + q90.z * VIEW_TILT) > 0 ? 0 : Math.PI;
+  const a0 = half === "front" ? nearStart : nearStart + Math.PI;
   // fine layered rings: faint C ring, bright B ring, dark Cassini division, A ring
   const layers = [
     [0.00, 0.22, "rgba(196,176,134,.40)"],
@@ -410,10 +678,56 @@ function drawRing(p, sx, sy, r, a0, a1){
     ctx.strokeStyle = col;
     ctx.lineWidth = Math.max(0.6, r * span * (t1 - t0) * 0.85);
     ctx.beginPath();
-    ctx.ellipse(sx, sy, rr, rr * VIEW_TILT, 0, a0, a1);
+    ctx.ellipse(sx, sy, rr, rr * squash, rho, a0, a0 + Math.PI);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
+}
+
+/* ============ 3b. CLICK-TO-ZOOM DETAIL VIEW ============ */
+// A large labelled close-up of one planet: dimmed overview behind, the zoomed
+// disc in front, with feature callouts projected onto the spinning, tilted disc.
+function drawDetailView(p, x, y, r){
+  ctx.fillStyle = "rgba(2,3,10,.72)";
+  ctx.fillRect(0, 0, W, H);
+  if (p.ring) drawRing(p, x, y, r, "back");
+  drawBody(p, x, y, r, sim.days, [-0.55, -0.45]);
+  if (p.ring) drawRing(p, x, y, r, "front");
+  drawCallouts(p, x, y, r);
+}
+
+function drawCallouts(p, x, y, r){
+  if (!p.callouts || !p.callouts.length) return;
+  const spin = spinPhase(p, sim.days);
+  const th = (p.tilt || 0) * DEG;
+  ctx.font = "11px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  for (const c of p.callouts){
+    const d = ((c.lon - spin + 180) % 360 + 360) % 360 - 180;
+    const f = Math.cos(d * DEG);
+    if (f <= 0.05) continue;   // rotated past the limb
+    const la = c.lat * DEG;
+    // anchor on the disc in the tilted frame, then push the label outward
+    const X = r * Math.cos(la) * Math.sin(d * DEG);
+    const Y = -r * Math.sin(la);
+    const ax = x + X * Math.cos(th) - Y * Math.sin(th);
+    const ay = y + X * Math.sin(th) + Y * Math.cos(th);
+    let ox = ax - x, oy = ay - y;
+    const ol = Math.hypot(ox, oy);
+    if (ol < r * 0.25){   // near disc center: pick a stable outward direction
+      ox = Math.sign(X) || 1; oy = -0.6;
+      const l = Math.hypot(ox, oy); ox /= l; oy /= l;
+    } else { ox /= ol; oy /= ol; }
+    const lx = ax + ox * r * 0.5, ly = ay + oy * r * 0.5;
+    ctx.strokeStyle = "rgba(255,255,255,.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(lx, ly); ctx.stroke();
+    const tw = ctx.measureText(c.label).width;
+    ctx.fillStyle = "rgba(4,6,16,.75)";
+    ctx.fillRect(lx - 4, ly - 9, tw + 8, 18);
+    ctx.fillStyle = p.label;
+    ctx.fillText(c.label, lx, ly);
+  }
 }
 
 function drawLabel(p, sx, sy, r){
@@ -457,12 +771,11 @@ const el = {
   scale: document.getElementById("scaleBtn"),
   day: document.getElementById("dayOut"),
   yr: document.getElementById("yrOut"),
-  info: document.getElementById("info"),
-  infoName: document.getElementById("infoName"),
-  infoPeriod: document.getElementById("infoPeriod"),
-  infoDist: document.getElementById("infoDist"),
-  infoExtra: document.getElementById("infoExtra"),
-  infoClose: document.getElementById("infoClose")
+  detail: document.getElementById("detail"),
+  detailName: document.getElementById("detailName"),
+  detailRows: document.getElementById("detailRows"),
+  detailBlurb: document.getElementById("detailBlurb"),
+  detailClose: document.getElementById("detailClose")
 };
 
 function fmt(n, d){ return n.toFixed(d); }
@@ -503,25 +816,34 @@ function reset(){
   setLabels(true);
   setScale(false);
   setRunning(true);
-  hideInfo();
+  closeZoom();
 }
 
-function showInfo(p){
-  el.infoName.textContent = p.name;
-  el.infoPeriod.textContent = fmt(p.period, 4) + " yr  (" + fmt(p.period * DAYS_PER_YEAR, 1) + " days)";
-  if (sim.trueScale){
-    el.infoDist.textContent = fmt(p.aAU, 3) + " AU  ·  radius " + fmt(p.rRatio, 2) + "× Earth";
-    el.infoExtra.textContent = "Eccentricity " + fmt(p.e, 4) +
-      " · perihelion " + fmt(p.aAU * (1 - p.e), 3) + " AU · aphelion " + fmt(p.aAU * (1 + p.e), 3) +
-      " AU · i " + fmt(p.I, 2) + "°";
-  } else {
-    el.infoDist.textContent = fmt(p.a / EARTH.a, 2) + "× Earth’s orbit (display)";
-    el.infoExtra.textContent = "Eccentricity " + fmt(p.e, 4) +
-      " · perihelion " + fmt(p.a * (1 - p.e), 0) + " · aphelion " + fmt(p.a * (1 + p.e), 0);
-  }
-  el.info.classList.add("show");
+// Click-to-zoom: open the detail panel and start the zoom-in animation.
+function openZoom(p){
+  sim.zoom = { p, t: 0 };
+  fillDetailPanel(p);
+  el.detail.classList.add("show");
 }
-function hideInfo(){ el.info.classList.remove("show"); }
+function closeZoom(){
+  sim.zoom = null;
+  el.detail.classList.remove("show");
+}
+function fillDetailPanel(p){
+  el.detailName.textContent = p.name;
+  const rows = [
+    ["Orbital period", fmt(p.period, 4) + " yr  (" + fmt(p.period * DAYS_PER_YEAR, 1) + " days)"],
+    ["Rotation", fmt(Math.abs(p.rot), 3) + " days" + (p.rot < 0 ? " (retrograde)" : "")],
+    ["Axial tilt", fmt(p.tilt, 2) + "°"],
+    ["Mean distance", fmt(p.aAU, 3) + " AU"],
+    ["Radius", fmt(p.rRatio, 2) + "× Earth"]
+  ];
+  rows.push(["Eccentricity", fmt(p.e, 4)]);
+  rows.push(["Perihelion / aphelion", fmt(p.aAU * (1 - p.e), 3) + " / " + fmt(p.aAU * (1 + p.e), 3) + " AU"]);
+  rows.push(["Inclination", fmt(p.I, 2) + "°"]);
+  el.detailRows.innerHTML = rows.map(([k, val]) => '<div class="row"><b>' + k + "</b> " + val + "</div>").join("");
+  el.detailBlurb.textContent = p.blurb || "";
+}
 
 function pickPlanet(px, py){
   let best = null, bestD = Infinity;
@@ -534,11 +856,12 @@ function pickPlanet(px, py){
 }
 
 function pointer(e){
+  if (sim.zoom){ closeZoom(); return; }   // any click while zoomed closes the view
   const rect = canvas.getBoundingClientRect();
   const x = (e.clientX != null ? e.clientX : (e.touches ? e.touches[0].clientX : 0)) - rect.left;
   const y = (e.clientY != null ? e.clientY : (e.touches ? e.touches[0].clientY : 0)) - rect.top;
   const p = pickPlanet(x, y);
-  if (p) showInfo(p); else hideInfo();
+  if (p) openZoom(p);
 }
 
 canvas.addEventListener("pointerdown", pointer);
@@ -547,7 +870,8 @@ el.speed.addEventListener("input", () => setSpeed(parseFloat(el.speed.value)));
 el.reset.addEventListener("click", reset);
 el.labels.addEventListener("click", () => setLabels(!sim.labels));
 el.scale.addEventListener("click", () => setScale(!sim.trueScale));
-el.infoClose.addEventListener("click", hideInfo);
+el.detailClose.addEventListener("click", closeZoom);
+window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeZoom(); });
 window.addEventListener("resize", resize);
 
 /* ============ 5. MAIN LOOP ============ */
@@ -558,6 +882,15 @@ function frame(now){
   sim.viewScale = baseScale;                       // resize refits the view; positions untouched
   updateSim(dt);
   render(now / 1000);
+  if (sim.zoom){
+    // ease the disc up from its overview size to a large close-up
+    sim.zoom.t = Math.min(1, sim.zoom.t + dt * 2.2);
+    const z = sim.zoom, p = z.p;
+    const e = 1 - Math.pow(1 - z.t, 3);
+    const r0 = planetRadiusPx(p);
+    const r = Math.max(r0 * 0.5, r0 + (Math.min(W, H) * 0.30 - r0) * e);
+    drawDetailView(p, W / 2, H / 2, r);
+  }
   updateClock();
   requestAnimationFrame(frame);
 }
