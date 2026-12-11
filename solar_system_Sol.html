@@ -1,0 +1,561 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Interactive Solar System</title>
+<style>
+  :root{
+    --bg:#050716;
+    --panel:#101828cc;
+    --line:#2a3a55;
+    --text:#e8f0fb;
+    --muted:#9db1cc;
+    --accent:#7cc7ff;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+    overflow:hidden;
+    -webkit-text-size-adjust:100%;
+    touch-action:none;
+  }
+  #stage{position:relative;width:100%;height:100%}
+  #sky{display:block;width:100%;height:100%}
+  .panel{
+    position:absolute;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:10px 12px;
+    backdrop-filter:blur(6px);
+    -webkit-backdrop-filter:blur(6px);
+  }
+  #hud{
+    top:12px;right:12px;
+    font-size:12px;line-height:1.5;
+    max-width:min(340px,78vw);
+  }
+  #hud b{font-weight:600}
+  #hud .muted{color:var(--muted)}
+  #clock{
+    top:12px;left:12px;
+    font-size:12px;
+    font-variant-numeric:tabular-nums;
+  }
+  #clock .big{font-size:16px;font-weight:600;display:block;margin-top:2px}
+  #info{
+    display:none;
+    left:12px;bottom:12px;
+    max-width:min(300px,74vw);
+    font-size:12px;
+  }
+  #info .name{font-size:15px;font-weight:600;color:var(--accent)}
+  #info .muted{color:var(--muted)}
+  #note{
+    bottom:12px;right:12px;
+    max-width:min(330px,74vw);
+    font-size:11px;color:var(--muted);line-height:1.45;
+  }
+  #bar{
+    left:50%;bottom:12px;transform:translateX(-50%);
+    display:flex;align-items:center;gap:10px;
+    flex-wrap:wrap;justify-content:center;
+  }
+  button{
+    font:inherit;font-size:12px;
+    color:var(--text);
+    background:#1b2740;
+    border:1px solid var(--line);
+    border-radius:8px;
+    padding:7px 12px;
+    cursor:pointer;
+  }
+  button:hover{background:#24334f}
+  button:active{transform:translateY(1px)}
+  label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+  #speed{width:120px;accent-color:var(--accent)}
+  #speedVal{color:var(--text);font-variant-numeric:tabular-nums;min-width:46px;display:inline-block}
+  @media (max-width:620px){
+    #hud{top:auto;bottom:12px;right:12px;left:auto;max-width:52vw;font-size:11px;padding:8px 10px}
+    #note{display:none}
+    #bar{left:8px;right:8px;transform:none;bottom:64px;gap:8px;padding:8px 10px}
+    #speed{width:96px}
+    #info{bottom:110px}
+    #clock{font-size:11px}
+    #clock .big{font-size:14px}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="sky"></canvas>
+
+  <div class="panel" id="clock">
+    <span class="muted">elapsed simulation time</span>
+    <span class="big" id="elapsed">0 d</span>
+    <span class="muted">from epoch J2000.0</span>
+  </div>
+
+  <div class="panel" id="hud">
+    <b>Tap a planet</b> <span class="muted">to see its name and orbital period.</span><br>
+    <span class="muted">Periods and eccentricities are approximate real values.
+    Distances are compressed and planet sizes exaggerated so all eight fit on screen.</span>
+  </div>
+
+  <div class="panel" id="info">
+    <div class="name" id="infoName"></div>
+    <div id="infoBody"></div>
+  </div>
+
+  <div class="panel" id="note">
+    Illustrative scale: sizes, distances and starting positions are not to scale and are not the planets' real positions on any given date.
+  </div>
+
+  <div class="panel" id="bar">
+    <button id="playBtn" aria-label="Play or pause">Pause</button>
+    <label>Speed
+      <input id="speed" type="range" min="0.25" max="4" step="0.05" value="1" aria-label="Simulation speed">
+      <span id="speedVal">1.0&times;</span>
+    </label>
+    <button id="resetBtn">Reset</button>
+    <label><input id="labelToggle" type="checkbox" checked> Labels</label>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ------------------------------------------------------------------
+     Planet data
+     a  : semi-major axis (AU)
+     e  : eccentricity
+     P  : orbital period (days)
+     L0 : mean anomaly at epoch, in degrees (illustrative spacing)
+     dia: approximate mean diameter (km)
+     col: base colour, col2: band / shading colour
+  ------------------------------------------------------------------ */
+  const PLANETS = [
+    {name:"Mercury", a:0.387, e:0.2056, P:87.97,   L0: 252, dia: 4879, col:"#c3ae9b", col2:"#8d7c6c"},
+    {name:"Venus",   a:0.723, e:0.0068, P:224.70,  L0: 181, dia:12104, col:"#e9d49a", col2:"#c4a767"},
+    {name:"Earth",   a:1.000, e:0.0167, P:365.26,  L0: 100, dia:12756, col:"#4d96dd", col2:"#3f7bb0"},
+    {name:"Mars",    a:1.524, e:0.0934, P:686.98,  L0: 356, dia: 6792, col:"#d9694a", col2:"#a84b34"},
+    {name:"Jupiter", a:5.203, e:0.0484, P:4332.6,  L0:  34, dia:142984, col:"#e2c4a0", col2:"#b18a63", bands:5},
+    {name:"Saturn",  a:9.537, e:0.0539, P:10759,   L0:  44, dia:120536, col:"#e6d5a8", col2:"#b9a479", rings:true},
+    {name:"Uranus",  a:19.191,e:0.0473, P:30687,   L0: 129, dia: 51118, col:"#9adde3", col2:"#6fb6bd"},
+    {name:"Neptune", a:30.036,e:0.0086, P:60190,   L0: 305, dia: 49244, col:"#4d75d0", col2:"#33549c"}
+  ];
+
+  /* --- Exaggerated radii (not to scale) ------------------------- */
+  const SUNCOL  = "#ffd257";
+  const SUN_R   = 18;           // base radius in px (scaled by view)
+  const MINPXR  = 3;            // smallest drawn planet radius
+
+  /* --- Exaggerated relative sizes ------------------------------- */
+  const SIZE = {
+    Mercury:1.0, Venus:1.7, Earth:1.8, Mars:1.2,
+    Jupiter:4.6, Saturn:4.0, Uranus:2.8, Neptune:2.7
+  };
+  for(const p of PLANETS){
+    p.d = SIZE[p.name];                       // relative size factor
+    p.b = p.a / 30.036;                       // semi-major axis normalised
+    p.bh = Math.pow(p.b, 0.42);               // compressed radius on screen
+  }
+
+  /* ------------------------------------------------------------------
+     Canvas / viewport
+  ------------------------------------------------------------------ */
+  const canvas = document.getElementById("sky");
+  const ctx = canvas.getContext("2d");
+  const DPR = Math.min(2, window.devicePixelRatio || 1);
+
+  let W = 0, H = 0;                 // CSS pixels
+  let cx = 0, cy = 0;               // Sun centre on screen
+  let unit = 0;                     // pixels for the compressed Neptune orbit
+  let TILT = 0.62;                  // vertical squash (slightly tilted view)
+  let STARW = 0, STARH = 0;
+  let stars = [];
+
+  function layout(){
+    W = canvas.clientWidth || window.innerWidth;
+    H = canvas.clientHeight || window.innerHeight;
+    canvas.width  = Math.max(1, Math.round(W * DPR));
+    canvas.height = Math.max(1, Math.round(H * DPR));
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+
+    // Fit: reserve room for labels near the top edge.
+    const padTop = 54, padSide = 26;
+    const rx = (W - padSide*2) / 2;
+    const ry = (H - padTop - padSide) / 2;
+    // Ellipse squash factor: use the tighter axis so everything fits.
+    TILT = Math.min(0.72, ry / Math.max(1, rx));
+    unit = Math.min(rx, ry / Math.max(TILT,0.25));
+
+    cx = W / 2;
+    cy = H / 2 + padTop/2 - 6;
+
+    buildStars();
+  }
+
+  /* ------------------------------------------------------------------
+     Star field (rebuilt only on resize)
+  ------------------------------------------------------------------ */
+  function rnd(){ return Math.random(); }
+  function buildStars(){
+    // Deterministic per-resize layout so it does not flicker.
+    let seed = 20240917;
+    function r(){ seed = (seed*1103515245 + 12345) & 2147483647; return seed/2147483648; }
+    stars = [];
+    const n = Math.min(420, Math.round((W*H)/4200));
+    for(let i=0;i<n;i++){
+      stars.push({x:r()*W, y:r()*H, s:r()*1.5+0.35, t:r()*0.75+0.25, p:r()*6.283});
+    }
+  }
+
+  function drawStars(time){
+    ctx.save();
+    for(const s of stars){
+      const tw = 0.72 + 0.28*Math.sin(time*1.6 + s.p);
+      ctx.globalAlpha = s.t * tw;
+      ctx.fillStyle = "#dbe6ff";
+      const x = s.x, y = s.y;
+      if(s.s > 1.2){ ctx.beginPath(); ctx.arc(x,y,s.s*0.7,0,6.283); ctx.fill(); }
+      else ctx.fillRect(x, y, s.s*0.7, s.s*0.7);
+    }
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------
+     Ellipse with the Sun at one focus
+        focus at (0,0); semi-major A; e eccentricity.
+        r(t) = A(1-e^2)/(1+e cos(theta)),  theta = E - e sin E,  E from M
+     Screen mapping (illustrative): R = unit * (r/A)^0.42, same for every planet,
+     so relative distances are compressed while eccentricity stays visible.
+  ------------------------------------------------------------------ */
+  const CR = 0.42;   // radial compression exponent
+
+  function radiusScreen(rAU, p){
+    // rAU is in AU; p.b is a/30.036 (normalised), so R = unit * (rAU/30.036)^0.42
+    const n = rAU / 30.036;
+    return unit * Math.pow(n, CR);
+  }
+
+  function kepler(M, e){
+    let E = M;
+    for(let i=0;i<6;i++){
+      E = E - (E - e*Math.sin(E) - M) / (1 - e*Math.cos(E));
+    }
+    return E;
+  }
+
+  function planetPosition(p, days){
+    const M = (p.L0*Math.PI/180) + 2*Math.PI * days / p.P;
+    const E = kepler(M % 6.283185307179586, p.e);
+    const rAU = p.a * (1 - p.e*Math.cos(E));
+    const nu  = Math.atan2(Math.sqrt(1-p.e*p.e)*Math.sin(E), Math.cos(E) - p.e);
+    const R   = radiusScreen(rAU, p);
+    // Squashed, slightly tilted projection.
+    return {x: cx + R*Math.cos(nu), y: cy + R*TILT*Math.sin(nu), rAU: rAU, nu: nu, R: R};
+  }
+
+  function drawOrbit(p){
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(120,170,235,0.16)";
+    ctx.beginPath();
+    const steps = 180;
+    for(let i=0;i<=steps;i++){
+      const E = i/steps * 6.283185307179586;
+      const rAU = p.a * (1 - p.e*Math.cos(E));
+      const nu  = Math.atan2(Math.sqrt(1-p.e*p.e)*Math.sin(E), Math.cos(E) - p.e);
+      const R   = radiusScreen(rAU, p);
+      const x = cx + R*Math.cos(nu), y = cy + R*TILT*Math.sin(nu);
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /* --- Lit side facing the Sun ----------------------------------- */
+  function drawPlanet(x,y,rad,p,sunAng){
+    // Body with a light gradient toward the Sun.
+    const lx = x + Math.cos(sunAng)*rad*0.42;
+    const ly = y + Math.sin(sunAng)*rad*0.42*TILT;
+    const g = ctx.createRadialGradient(lx, ly, rad*0.08, x, y, rad*1.15);
+    g.addColorStop(0, "#ffffff");
+    g.addColorStop(0.18, p.col);
+    g.addColorStop(0.72, p.col);
+    g.addColorStop(1, p.col2);
+
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x,y,rad,0,6.283); ctx.closePath();
+    ctx.fillStyle = g; ctx.fill();
+
+    // Jupiter bands, clipped to the disc.
+    if(p.bands){
+      ctx.save();
+      ctx.beginPath(); ctx.arc(x,y,rad*0.985,0,6.283); ctx.clip();
+      ctx.globalAlpha = 0.5;
+      for(let i=0;i<p.bands;i++){
+        const yy = y - rad + (i+0.5) * (2*rad/p.bands);
+        ctx.fillStyle = i%2 ? p.col2 : "#f0dcc0";
+        ctx.fillRect(x-rad, yy - rad*0.055, 2*rad, rad*0.11);
+      }
+      ctx.restore();
+    }
+
+    // Terminator shading: darken the far side from the Sun.
+    const dx = x - cx, dy = (y - cy)/TILT;
+    const d = Math.hypot(dx,dy) || 1;
+    const ux = dx/d, uy = dy/d;
+    const sh = ctx.createLinearGradient(x + ux*rad, y + uy*rad*TILT, x - ux*rad, y - uy*rad*TILT);
+    sh.addColorStop(0, "rgba(0,0,0,0)");
+    sh.addColorStop(0.5, "rgba(0,0,0,0.18)");
+    sh.addColorStop(1, "rgba(0,0,0,0.66)");
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x,y,rad,0,6.283); ctx.clip();
+    ctx.fillStyle = sh; ctx.fillRect(x-rad-1,y-rad-1,2*rad+2,2*rad+2);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawRing(x,y,rad){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(1, TILT*0.9);
+    ctx.rotate(-0.22);
+    ctx.lineWidth = Math.max(1, rad*0.34);
+    ctx.strokeStyle = "rgba(226,214,176,0.72)";
+    ctx.beginPath(); ctx.ellipse(0,0, rad*1.75, rad*1.75, 0, 0, 6.283); ctx.stroke();
+    ctx.lineWidth = Math.max(0.6, rad*0.1);
+    ctx.strokeStyle = "rgba(150,138,104,0.55)";
+    ctx.beginPath(); ctx.ellipse(0,0, rad*2.05, rad*2.05, 0, 0, 6.283); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSun(){
+    const g = ctx.createRadialGradient(cx,cy,SUN_R*0.15, cx,cy,SUN_R*2.6);
+    g.addColorStop(0, "#fff6d0");
+    g.addColorStop(0.22, SUNCOL);
+    g.addColorStop(0.5, "rgba(255,168,60,0.35)");
+    g.addColorStop(1, "rgba(255,140,40,0)");
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx,cy,SUN_R*2.6,0,6.283); ctx.fill();
+    ctx.fillStyle = "#ffe27a";
+    ctx.beginPath(); ctx.arc(cx,cy,SUN_R,0,6.283); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawLabel(x,y,p){
+    ctx.save();
+    ctx.font = "600 12px -apple-system, system-ui, sans-serif";
+    ctx.fillStyle = "rgba(230,240,255,0.92)";
+    ctx.textAlign = "center";
+    ctx.fillText(p.name, x, y - Math.max(14, p.px*2.6));
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------
+     Simulation state
+  ------------------------------------------------------------------ */
+  const DAYS_PER_SEC = 12;      // simulation days per real second at 1x
+  const EPOCH_J2000 = 0;        // simulation clock origin
+
+  let simDays = 0;              // elapsed simulation days
+  let running = true;
+  let speed = 1;
+  let showLabels = true;
+  let selected = null;          // planet name or null
+
+  let lastT = performance.now();
+  let rafId = 0;
+
+  function resetSim(){
+    simDays = 0;
+    lastT = performance.now();
+  }
+
+  /* --- Main loop (frame-rate independent) ------------------------ */
+  function frame(now){
+    rafId = requestAnimationFrame(frame);
+
+    let dt = (now - lastT) / 1000;
+    lastT = now;
+    if(dt < 0) dt = 0;
+    if(dt > 0.1) dt = 0.1;       // clamp after tab switches
+
+    if(running) simDays += dt * DAYS_PER_SEC * speed;
+
+    render(now/1000);
+  }
+
+  function render(tSec){
+    ctx.clearRect(0,0,W,H);
+
+    // Background wash
+    const bg = ctx.createLinearGradient(0,0,0,H);
+    bg.addColorStop(0,"#070a1c");
+    bg.addColorStop(1,"#04060f");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0,0,W,H);
+
+    drawStars(tSec);
+
+    // Orbits first (behind everything).
+    for(const p of PLANETS) drawOrbit(p);
+
+    // Depth ordering: far planets (top of squashed orbit) first.
+    const items = [];
+    for(const p of PLANETS){
+      const pos = planetPosition(p, simDays + EPOCH_J2000);
+      p.px = Math.max(MINPXR, SUN_R * 0.62 * p.d);
+      p.pos = pos;
+      items.push(p);
+    }
+    items.sort((a,b)=> a.pos.y - b.pos.y);
+
+    for(const p of items){
+      const pos = p.pos;
+      const sunAng = Math.atan2(cy - pos.y, cx - pos.x) / TILT * TILT;
+      // Sun direction in the squashed frame:
+      const ang = Math.atan2((cy - pos.y), (cx - pos.x));
+      drawPlanet(pos.x, pos.y, p.px, p, ang);
+      if(p.rings) drawRing(pos.x, pos.y, p.px);
+      if(showLabels) drawLabel(pos.x, pos.y, p);
+    }
+
+    drawSun();
+
+    // Selection marker
+    if(selected){
+      const p = PLANETS.find(q=>q.name===selected);
+      if(p){
+        const pos = p.pos;
+        ctx.save();
+        ctx.strokeStyle = "rgba(124,199,255,0.85)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, p.px + 7 + Math.sin(tSec*3)*1.5, 0, 6.283);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    updateClock();
+  }
+
+  /* ------------------------------------------------------------------
+     UI
+  ------------------------------------------------------------------ */
+  const elPlay   = document.getElementById("playBtn");
+  const elSpeed  = document.getElementById("speed");
+  const elSpeedV = document.getElementById("speedVal");
+  const elReset  = document.getElementById("resetBtn");
+  const elLabels = document.getElementById("labelToggle");
+  const elElapsed= document.getElementById("elapsed");
+  const elInfo   = document.getElementById("info");
+  const elName   = document.getElementById("infoName");
+  const elBody   = document.getElementById("infoBody");
+
+  function updateClock(){
+    const d = Math.abs(simDays);
+    let out;
+    if(d < 365){
+      out = d.toFixed(1) + " days";
+    } else {
+      out = (d/365.25).toFixed(2) + " years";
+    }
+    elElapsed.textContent = out;
+  }
+
+  function togglePlay(){
+    running = !running;
+    elPlay.textContent = running ? "Pause" : "Play";
+  }
+
+  function selectPlanet(name){
+    selected = name;
+    const p = PLANETS.find(q=>q.name===name);
+    if(!p){ elInfo.style.display="none"; return; }
+    elName.textContent = p.name;
+    elBody.innerHTML =
+      "Orbital period: <b>" + (p.P<365 ? p.P.toFixed(1)+" days" : (p.P/365.25).toFixed(2)+" years ("+Math.round(p.P)+" days)") + "</b><br>" +
+      "Eccentricity: <b>" + p.e.toFixed(4) + "</b><br>" +
+      "Semi-major axis: <b>" + p.a.toFixed(3) + " AU</b> (illustrative distance)<br>" +
+      "Mean diameter: <b>" + p.dia.toLocaleString("en-US") + " km</b>";
+    elInfo.style.display = "block";
+  }
+
+  /* --- Pointer picking ------------------------------------------- */
+  function pick(px, py){
+    let best = null, bestD = 1e9;
+    for(const p of PLANETS){
+      const pos = p.pos;
+      if(!pos) continue;
+      const dx = px - pos.x, dy = py - pos.y;
+      const d = Math.hypot(dx,dy);
+      const hit = Math.max(p.px + 12, 16);
+      if(d <= hit && d < bestD){ bestD = d; best = p; }
+    }
+    return best;
+  }
+
+  function localXY(ev){
+    const r = canvas.getBoundingClientRect();
+    const cxp = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+    const cyp = (ev.touches ? ev.touches[0].clientY : ev.clientY) - r.top;
+    return {x:cxp, y:cyp};
+  }
+
+  function onTap(ev){
+    ev.preventDefault();
+    const {x,y} = localXY(ev);
+    const p = pick(x,y);
+    if(p) selectPlanet(p.name);
+    else { selected = null; elInfo.style.display = "none"; }
+  }
+
+  canvas.addEventListener("pointerdown", onTap, {passive:false});
+  canvas.addEventListener("click", function(ev){
+    // Fallback for synthetic/keyboard-less taps.
+    if(ev.pointerType !== "mouse" && ev.detail > 1) return;
+  });
+
+  elPlay.addEventListener("click", togglePlay);
+  elSpeed.addEventListener("input", function(){
+    speed = parseFloat(elSpeed.value);
+    elSpeedV.textContent = speed.toFixed(2) + "\u00d7";
+  });
+  elReset.addEventListener("click", function(){
+    resetSim();
+    selected = null;
+    elInfo.style.display = "none";
+  });
+  elLabels.addEventListener("change", function(){
+    showLabels = elLabels.checked;
+  });
+
+  window.addEventListener("resize", function(){ layout(); });
+  window.addEventListener("orientationchange", function(){ setTimeout(layout, 220); });
+
+  /* ------------------------------------------------------------------
+     Boot
+  ------------------------------------------------------------------ */
+  layout();
+  elSpeedV.textContent = "1.00\u00d7";
+  lastT = performance.now();
+  rafId = requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
+```

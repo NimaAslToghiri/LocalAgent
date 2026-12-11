@@ -47,6 +47,20 @@ class PageReaderTests(unittest.TestCase):
         self.assertEqual(connection.call_args.args[0], "93.184.215.14")
         pool.urlopen.assert_called_once()
 
+    def test_extract_retains_headings_missed_by_keyword_passages(self):
+        """Keep the visible section names even when introductory prose matches better."""
+        mime = Message()
+        mime["Content-Type"] = "text/html; charset=utf-8"
+        intro = ("Election results, official winning candidates and regional totals. " * 12).encode()
+        body = (b"<main><p>" + intro + b"</p><p>" + intro + b"</p>"
+                b"<h2>North: Ada</h2><h2>South: Grace</h2><h2>East: Katherine</h2>"
+                b"<h2>West: Dorothy</h2><h2>Central: Mary</h2></main>")
+
+        page = page_reader._extract("https://example.org/", body, mime, "official election results")
+
+        self.assertIn("North: Ada\nSouth: Grace\nEast: Katherine\nWest: Dorothy\nCentral: Mary",
+                      page.passages)
+
 
 if __name__ == "__main__":
     unittest.main()

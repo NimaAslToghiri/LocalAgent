@@ -29,7 +29,7 @@ class LlamaCppEngine:
         except (KeyError, TypeError, ValueError) as error:
             raise GenerationError("llama-server did not report a loaded model and context size.") from error
 
-    def _request(self, path: str, payload: dict | None = None, *, timeout: int = 360) -> dict:
+    def _request(self, path: str, payload: dict | None = None, *, timeout: int = 3600) -> dict:
         """Call the server directly and surface transport failures as inference errors."""
         request = Request(
             self.url + path, data=None if payload is None else json.dumps(payload).encode(),

@@ -60,6 +60,7 @@ MAX_INPUT_CHARS = 12_000
 HOST = os.getenv("SIGNAL_HOST", "127.0.0.1")
 PORT = int(os.getenv("SIGNAL_PORT", "8000"))
 SEARCH_PROVIDER = os.getenv("SIGNAL_SEARCH_PROVIDER", "tavily").strip().lower()
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 EMBEDDING_DEVICE = os.getenv("SIGNAL_EMBEDDING_DEVICE", "cpu").strip().lower()
 if EMBEDDING_DEVICE not in ("cpu", "cuda"):
     raise ValueError("SIGNAL_EMBEDDING_DEVICE must be cpu or cuda.")

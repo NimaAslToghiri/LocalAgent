@@ -28,8 +28,8 @@ def build_agent() -> LangGraphAgent:
         logger.info("Loading model from %s (context: %d tokens)", config.MODEL_PATH, config.MAX_MODEL_LEN)
         engine = VllmEngine(config.MODEL_PATH, config.MAX_MODEL_LEN, config.GPU_MEMORY_UTILIZATION)
     memory = ConversationMemory(config.DATA_DIR / "memory")
-    search = SearchTool(config.SEARCH_PROVIDER)
-    logger.info("Web discovery provider: %s", search.provider)
+    search = SearchTool(config.SEARCH_PROVIDER, tavily_api_key=config.TAVILY_API_KEY)
+    logger.info("Web discovery provider: %s", search.label)
     return LangGraphAgent(QwenAssistant(engine), search, memory)
 
 

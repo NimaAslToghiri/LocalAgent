@@ -66,6 +66,9 @@ class AgentState(TypedDict, total=False):
     candidates: list[str]
     opened_urls: list[str]
     evidence: list[Evidence]
+    reviewed_page_count: int
+    review_failed: bool
+    partial_answer: tuple[int, Reply]
     search_status: str
     next_web_step: Literal["lookup", "read_pages", "finish"]
     reply: Reply

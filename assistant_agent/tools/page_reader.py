@@ -136,10 +136,23 @@ def _passages(text: str, question: str) -> list[str]:
     return [batches[i] for i in sorted(ranked[:2])]
 
 
+def _section_headings(region: html.HtmlElement) -> str:
+    """Preserve a compact outline when important facts are spread across sections."""
+    headings = []
+    remaining = 600
+    for node in region.iter("h2", "h3"):
+        heading = " ".join("".join(_html_blocks(node)).split())
+        if heading and heading not in headings and len(heading) + 1 <= remaining:
+            headings.append(heading)
+            remaining -= len(heading) + 1
+    return "\n".join(headings)
+
+
 def _extract(url: str, body: bytes, content_type: Message, question: str) -> Page:
     """Extract visible text from HTML or plain text and keep a small evidence window."""
     charset = content_type.get_content_charset()
     title = urlsplit(url).hostname
+    outline = ""
     if content_type.get_content_type() == "text/plain":
         text = body.decode(charset or "utf-8", errors="replace")
     else:
@@ -155,7 +168,10 @@ def _extract(url: str, body: bytes, content_type: Message, question: str) -> Pag
         body_element = document.find("body")
         region = regions[0] if regions else body_element if body_element is not None else document
         text = "".join(_html_blocks(region))
+        outline = _section_headings(region)
     passages = _passages(text, question)
+    if outline and outline not in passages:
+        passages.append(outline)
     if not passages:
         raise PageReadError("no_readable_text")
     return Page(url, " ".join(title.split())[:120], passages)

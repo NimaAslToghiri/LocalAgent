@@ -9,7 +9,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from assistant_agent.agent.graph_router import ROUTE_SCHEMA, SEARCH_QUESTION_SCHEMA, LangGraphAgent
-from assistant_agent.config import LLAMA_SERVER_URL, MAX_MODEL_LEN
+from assistant_agent.config import LLAMA_SERVER_URL, MAX_MODEL_LEN, TAVILY_API_KEY
 from assistant_agent.llm.llama_cpp import LlamaCppEngine
 from assistant_agent.llm.qwen import QwenAssistant
 from assistant_agent.tools.internet_search_tool import SearchTool, SearchUnavailable
@@ -59,15 +59,15 @@ class MeasuredSearch(SearchTool):
 
     def __init__(self, provider: str):
         """Start with no recorded lookups."""
-        super().__init__(provider)
+        super().__init__(provider, tavily_api_key=TAVILY_API_KEY, fallback_enabled=False)
         self.events: list[tuple[str, float]] = []
 
-    def search(self, query: str, timeout: float) -> list[dict]:
+    def search(self, query: str, timeout: float, *, fallback: bool = False) -> list[dict]:
         """Record a lookup's outcome without storing the query."""
         started = monotonic()
         outcome = "error"
         try:
-            links = super().search(query, timeout)
+            links = super().search(query, timeout, fallback=fallback)
             outcome = f"{len(links)} links"
             return links
         except SearchUnavailable as error:

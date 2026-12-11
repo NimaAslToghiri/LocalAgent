@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
-from assistant_agent.agent.graph_router import LangGraphAgent
+from assistant_agent.agent.graph_router import LangGraphAgent, REVIEW_SCHEMA
 from assistant_agent.agent.memory import ConversationMemory
 from assistant_agent.llm.qwen import QwenAssistant
 from assistant_agent.tools.internet_search_tool import SearchRateLimited, SearchTool, SearchUnavailable
@@ -19,6 +19,7 @@ class SourceTests(unittest.TestCase):
         """Build an agent with isolated memory, inference, and search dependencies."""
         self.llm = Mock(spec=QwenAssistant)
         self.search = Mock(spec=SearchTool)
+        self.search.fallback_provider = None
         self.memory = Mock(spec=ConversationMemory)
         self.memory.recent.return_value = []
         self.pages = Mock(spec=PageReader)
@@ -100,7 +101,7 @@ class SourceTests(unittest.TestCase):
         self.assertIn("unavailable", reply["content"])
 
     def test_rate_limit_does_not_retry_search(self):
-        """Surface Tavily's keyless limit without immediately sending another request."""
+        """Surface Tavily's limit without retrying it when no fallback is available."""
         self.llm.generate.side_effect = [
             '{"deliverable":"public_web_research","query":"public release date"}',
             '{"question":"When was the release published?"}',
@@ -111,7 +112,26 @@ class SourceTests(unittest.TestCase):
 
         self.search.search.assert_called_once()
         self.pages.read.assert_not_called()
-        self.assertIn("keyless search limit", reply["content"])
+        self.assertIn("search limit", reply["content"])
+
+    def test_rate_limit_falls_back_within_the_original_budget(self):
+        """Use the second lookup on DDGS and validate its links through the normal reader."""
+        self.search.fallback_provider = "ddgs"
+        url = "https://example.org/events"
+        quote = "Registration closes at noon."
+        self.search.search.side_effect = [SearchRateLimited("limit"), [{"href": url}]]
+        self.pages.read.return_value = [Page(url, "Events", [quote])]
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"event registration deadline"}',
+            '{"question":"When does registration close?"}',
+            json.dumps({"claims": [{"claim": quote, "quote": quote, "source_id": 1}],
+                        "retry_query": ""}),
+        ]
+
+        reply = self.agent.ask("Find the registration deadline online.", "test")
+
+        self.assertEqual([call.kwargs["fallback"] for call in self.search.search.call_args_list], [False, True])
+        self.assertEqual(reply["sources"][0]["url"], url)
 
     def test_irrelevant_results_do_not_fall_back_to_the_follow_up_text(self):
         """Stop when evidence is irrelevant and the reviewer has no better query."""
@@ -205,3 +225,71 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(self.search.search.call_count, 2)
         self.assertEqual(self.pages.read.call_args.args[0], [urls[2]])
         self.assertEqual(reply["sources"][0]["url"], urls[2])
+
+    def test_failed_reads_leave_budget_for_other_candidates(self):
+        """Two unreadable refinement links should not waste a review or hide older candidates."""
+        urls = [f"https://example.org/article-{i}" for i in range(6)]
+        self.search.search.side_effect = [[{"href": url} for url in urls[:4]],
+                                          [{"href": url} for url in urls[4:]]]
+        titles = [f"Shortlisted project {i}" for i in range(1, 6)]
+        self.pages.read.side_effect = [
+            [Page(urls[0], "News", ["The shortlist will be published soon."])],
+            [],
+            [Page(urls[2], "Official shortlist", titles)],
+        ]
+        claims = [{"claim": title, "quote": title, "source_id": 2} for title in titles]
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"project shortlist"}',
+            '{"question":"Which five projects were shortlisted?"}',
+            '{"claims":[],"retry_query":"official announcement project shortlist"}',
+            json.dumps({"claims": claims, "retry_query": ""}),
+        ]
+
+        reply = self.agent.ask("Find the five projects shortlisted this year.", "test")
+
+        reviews = [c for c in self.llm.generate.call_args_list if c.kwargs["schema"] == REVIEW_SCHEMA]
+        self.assertEqual([len(json.loads(c.args[1])["pages"]) for c in reviews], [1, 2])
+        self.assertEqual([call.args[0] for call in self.pages.read.call_args_list],
+                         [urls[:2], urls[4:], urls[2:4]])
+        self.assertEqual(reply["sources"][0]["excerpts"], titles)
+
+    def test_empty_retry_does_not_review_the_same_pages_again(self):
+        """A failed follow-up with no remaining candidates should finish without another model call."""
+        first = "https://example.org/first"
+        self.search.search.side_effect = [[{"href": first}], [{"href": "https://example.org/second"}]]
+        self.pages.read.side_effect = [[Page(first, "News", ["The shortlist is still pending."])], []]
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"project shortlist"}',
+            '{"question":"Which projects were shortlisted?"}',
+            '{"claims":[],"retry_query":"official project shortlist announcement"}',
+            '{"claims":[],"retry_query":""}',
+        ]
+
+        reply = self.agent.ask("Find the shortlist online.", "test")
+
+        self.assertEqual(self.llm.generate.call_count, 3)
+        self.assertIn("enough reliable evidence", reply["content"])
+
+    def test_incomplete_answer_can_use_more_pages_and_survives_a_failed_review(self):
+        """Try to fill a known evidence gap without losing a verified partial answer."""
+        urls = [f"https://example.org/article-{i}" for i in range(3)]
+        self.search.search.return_value = [{"href": url} for url in urls]
+        quote = "The committee shortlisted the Elm proposal."
+        self.pages.read.side_effect = [
+            [Page(urls[0], "Announcement", [quote])],
+            [Page(urls[2], "Updates", ["Additional details will follow."])],
+        ]
+        limitation = "I could verify only one of the requested proposals."
+        self.llm.generate.side_effect = [
+            '{"deliverable":"public_web_research","query":"project shortlist"}',
+            '{"question":"Which three proposals were shortlisted?"}',
+            json.dumps({"claims": [{"claim": quote, "quote": quote, "source_id": 1}],
+                        "retry_query": "", "limitation": limitation}),
+            '{"claims":[],"retry_query":""}',
+        ]
+
+        reply = self.agent.ask("Find three shortlisted proposals.", "test")
+
+        self.assertEqual(self.pages.read.call_count, 2)
+        self.assertIn(limitation, reply["content"])
+        self.assertEqual(reply["sources"][0]["excerpts"], [quote])
