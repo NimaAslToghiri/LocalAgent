@@ -28,7 +28,7 @@ MAX_QUERY_CHARS = 240
 MAX_HISTORY_REPLY_CHARS = 32_000
 
 ROUTING_PROMPT = """What kind of OUTPUT is the user requesting in current_request? Select its deliverable.
-conversational_reply: a question, personal fact, explanation, translation, rewrite, summary, or other ordinary answer. This answer can use conversation memory and trusted runtime facts supplied by Signal, including the current local and UTC time.
+conversational_reply: a question, personal fact, explanation, translation, rewrite, summary, or other ordinary answer. This answer can use conversation memory and trusted runtime facts supplied by Signal. 
 exact_messages_from_this_chat: reproduce the user's or assistant's earlier message(s) word for word.
 chat_history_status_or_count: inspect whether this chat is empty, whether earlier dialogue exists, or how many messages it contains.
 public_web_research: read a linked public page when the user asks about its contents, or find public online information when the user asks for online evidence or needs external facts that Signal's conversation and runtime context cannot supply.
@@ -300,9 +300,11 @@ class LangGraphAgent:
             f"Local datetime: {now.astimezone().isoformat(timespec='seconds')}\n"
             f"UTC datetime: {now.isoformat(timespec='seconds')}"
         )
-        content = self.llm.generate(
-            system, state["user_input"], recent=recent, remembered=remembered,
-        )
+        try:
+            content = self.llm.generate(system, state["user_input"], recent=recent, remembered=remembered)
+        except ContextLimitError:
+            logger.warning("Recalled turns exceeded the context window; retrying without them")
+            content = self.llm.generate(system, state["user_input"], recent=recent)
         return {"reply": {"content": content, "sources": []}}
 
     def history(self, state: AgentState) -> AgentState:
